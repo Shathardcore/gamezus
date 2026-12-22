@@ -9,7 +9,7 @@ import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './ste
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const PIXELS = [5, 7, 10, 14, 20, 30, 46]; // ширина обложки в пикселях на каждом шаге «Проявки»
+const PIXELS = [18, 22, 26, 31, 36, 41, 46]; // ширина обложки в пикселях на каждом шаге «Проявки»: силуэт виден сразу, название читается к концу
 const ZOOM = 7;
 
 // ---------- мелочи ----------
