@@ -16,7 +16,7 @@ const RETRY_MS = 180_000; // столько игрок пытается верн
 const RETURN_MS = 30_000; // а столько после обновления страницы
 const GOODBYE_MS = 300; // прощание должно успеть уйти
 const SAVE_MS = 300;
-const VERSION = new URL(import.meta.url).searchParams.get('v') ?? '';
+export const VERSION = new URL(import.meta.url).searchParams.get('v') ?? '';
 // Серверы TURN из настроек PeerJS больше не существуют, поэтому свой список.
 const PEER_OPTIONS = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } };
 

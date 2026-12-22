@@ -2,7 +2,7 @@ import { ARTS, CALM_TRIES, HEARTS, isRivalry, MODES, PACES, ROUNDS, TILES, SOLO_
 import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
-import { guest, host, solo } from './net.js';
+import { guest, host, solo, VERSION } from './net.js';
 import { createScene } from './scene.js';
 import { SPRITE_COUNT, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
@@ -122,7 +122,7 @@ const setHash = (code) => history.replaceState(null, '', location.pathname + (co
 /** Возвращает на прежнее место в комнате. Ведущему для этого нужен снимок игры. */
 async function comeBack(seat) {
   const snap = seat.host ? store.get('room') : null;
-  if (seat.host && snap?.code !== seat.code) {
+  if (seat.host && (snap?.code !== seat.code || snap.v !== VERSION)) {
     forgetSeat();
     home();
     return;
@@ -167,7 +167,7 @@ function enter(connect, name, code = '', { snap = null, back = false } = {}) {
       });
     },
     names: (names) => (hints = makeIndex(names)),
-    save: (room) => store.set('room', room),
+    save: (room) => store.set('room', { ...room, v: VERSION }), // после обновления игры старый снимок может не подойти
     lost: () => offline(true),
     error: leave,
   });
@@ -643,7 +643,6 @@ function loadPicture(n, url) {
   image.src = url;
 }
 
-/** Рамка с кадром. Пока идёт раунд, «Зум» и «Проявка» показывают его постепенно. */
 const CLUE_TIMES = [0, 0.25, 0.5]; // доля раунда, когда открывается каждая из трёх ачивок
 
 /** Ачивки, которые открываются по очереди. */
@@ -726,6 +725,7 @@ function calmPicture(box, r, image) {
   };
 }
 
+/** Рамка с кадром. Пока идёт раунд, «Зум» и «Проявка» показывают его постепенно. */
 function frame(r, playing) {
   if (r.kind === 'clues') return playing ? clueBoard(r) : el('div.frame', { role: 'img', 'aria-label': t('picture') }, el('img', { src: r.answer.cover, alt: '' }));
   loadPicture(state.n, r.image);
@@ -928,7 +928,6 @@ function showMisses({ misses, triesLeft }) {
   buzz(30);
 }
 
-/** Что ввёл каждый игрок, после раунда. */
 /** Кто что ответил: сначала угадавшие. В дуэли видно и промолчавших, потому что сердечко теряют и они. */
 function saidList() {
   const mark = (p) => p.stats.marks.at(-1);

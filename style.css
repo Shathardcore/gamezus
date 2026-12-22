@@ -213,11 +213,11 @@ button.answer:active:not(:disabled) { transform: translateY(var(--dot)); }
 .guess input.missed { --edge: var(--rose-lit); }
 .guess input.missed::placeholder { color: var(--rose-lit); }
 .tries { color: var(--soft); }
-.misses { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--soft); }
+.misses { flex: 1 1 9em; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--soft); }
 .misses li { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .misses b { color: var(--green-lit); font-weight: 600; }
 .misses span { color: var(--rose-lit); }
-.foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
 .foot .btn { flex: none; margin-left: auto; }
 .misses:empty { display: none; }
 .nohints { color: var(--soft); }
@@ -362,7 +362,8 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .burst b { font-size: 1.05rem; }
   .answers { gap: 11px; }
   .outcome { gap: 10px 14px; }
-  .game { padding: 12px 14px; gap: 8px 14px; }
+  .game { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 12px 14px; gap: 10px 14px; } /* длинному названию кнопка уступает строку */
+  .game .owners { flex: 1 0 100%; }
   .game .title { font-size: 1.1rem; }
   .owners { flex-direction: column; }
   .said .answer { --tall: 60px; height: auto; min-height: var(--tall); }
