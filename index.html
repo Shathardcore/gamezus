@@ -9,28 +9,41 @@
 <!-- Версия файлов: GitHub Pages кеширует их 10 минут, без неё игрок может получить смесь старых и новых. -->
 <script type="importmap">
 { "imports": {
-  "./js/config.js": "./js/config.js?v=10",
-  "./js/feel.js": "./js/feel.js?v=10",
-  "./js/game.js": "./js/game.js?v=10",
-  "./js/i18n.js": "./js/i18n.js?v=10",
-  "./js/names.js": "./js/names.js?v=10",
-  "./js/net.js": "./js/net.js?v=10",
-  "./js/relay.js": "./js/relay.js?v=10",
-  "./js/scene.js": "./js/scene.js?v=10",
-  "./js/sprites.js": "./js/sprites.js?v=10",
-  "./js/steam.js": "./js/steam.js?v=10"
+  "./js/config.js": "./js/config.js?v=11",
+  "./js/feel.js": "./js/feel.js?v=11",
+  "./js/game.js": "./js/game.js?v=11",
+  "./js/i18n.js": "./js/i18n.js?v=11",
+  "./js/names.js": "./js/names.js?v=11",
+  "./js/net.js": "./js/net.js?v=11",
+  "./js/relay.js": "./js/relay.js?v=11",
+  "./js/scene.js": "./js/scene.js?v=11",
+  "./js/sprites.js": "./js/sprites.js?v=11",
+  "./js/steam.js": "./js/steam.js?v=11"
 } }
 </script>
-<link rel="icon" href="icon.svg?v=10">
+<link rel="icon" href="icon.svg?v=11">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="img/apple-touch-icon.png?v=10">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png?v=11">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <main id="app"></main>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>JavaScript is required.</noscript>
 <script src="vendor/peerjs.min.js"></script>
-<script type="module" src="js/app.js?v=10"></script>
+<script>
+// Не загрузился хотя бы один файл игры (у GitHub Pages бывают разовые сбои): без него страница пустая, пробуем ещё.
+function loadFailed() {
+  var tries = Number(sessionStorage.getItem('gamezus.retry')) + 1;
+  if (tries > 3) {
+    sessionStorage.removeItem('gamezus.retry');
+    document.getElementById('app').innerHTML = '<p class="notice" style="margin:24px">Не удалось загрузить игру. Обнови страницу. / Could not load the game. Please refresh.</p>';
+    return;
+  }
+  sessionStorage.setItem('gamezus.retry', tries);
+  setTimeout(function () { location.reload(); }, 700 * tries);
+}
+</script>
+<script type="module" src="js/app.js?v=11" onload="sessionStorage.removeItem('gamezus.retry')" onerror="loadFailed()"></script>
 </body>
 </html>
