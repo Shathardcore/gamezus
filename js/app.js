@@ -227,12 +227,33 @@ function loginScreen(error) {
     legal());
 }
 
+const LIBRARY_AGE = 24 * 60 * 60 * 1000;
+
+/** Сыгранные семейные игры Steam может показать только в недавних, поэтому однажды увиденные не теряем. */
+function keepLibrary(fresh) {
+  const ids = new Set(fresh.games.map(([id]) => id));
+  const seen = library?.id === fresh.id ? library.games.filter(([id, , , family]) => family && !ids.has(id)) : [];
+  library = { ...fresh, games: [...fresh.games, ...seen], at: Date.now() };
+  store.set('library', library);
+}
+
+/** Раз в день библиотека обновляется сама. Не вышло, играем с прежней. */
+async function refreshLibrary() {
+  if (!library || !connected() || Date.now() - (library.at ?? 0) < LIBRARY_AGE) return;
+  const { id } = library;
+  const fresh = await fetchLibrary(id).catch(() => null);
+  if (!fresh || library?.id !== id) return; // за это время могли выйти
+  keepLibrary(fresh);
+  if (link) introduce();
+  const count = app.querySelector('[data-library]');
+  if (count) count.textContent = t('fromSteam', { n: library.games.length });
+}
+
 async function connectProfile(user) {
   redraw = () => cover(el('p.big', t('loadingLibrary')));
   redraw();
   try {
-    library = await fetchLibrary(user);
-    store.set('library', library);
+    keepLibrary(await fetchLibrary(user));
     if (!store.get('name')) store.set('name', library.name.slice(0, 20));
     home();
   } catch (e) {
@@ -303,7 +324,7 @@ function home() {
   };
   cover(
     el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
-    library ? el('p.row.small', el('span', t('fromSteam', { n: library.games.length })),
+    library ? el('p.row.small', el('span', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
       el('button.link', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
       el('button.link', { type: 'button', onclick: forget }, t('logout')))
       : connected() && el('button.link', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')));
@@ -819,6 +840,7 @@ function boot() {
   const query = new URLSearchParams(location.search);
   if (!query.has('openid.mode')) {
     home();
+    refreshLibrary();
     return;
   }
   let room = '';
