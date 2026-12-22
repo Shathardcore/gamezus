@@ -1,0 +1,661 @@
+import { MODES, ROUNDS, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
+import { buzz, initFeel, sounds } from './feel.js';
+import { LANGS, getLang, number, setLang, t } from './i18n.js';
+import { guest, host, solo } from './net.js';
+import { SPRITE_COUNT, spriteSvg } from './sprites.js';
+import { SteamError, connected, fetchLibrary, loadHits, loggedInId, loginUrl } from './steam.js';
+
+const app = document.getElementById('app');
+const toastBox = document.getElementById('toast');
+const SOLO_MODES = MODES.filter((id) => id !== 'hours');
+const PIXELS = [5, 7, 10, 14, 20, 30, 46]; // ширина обложки в пикселях на каждом шаге «Проявки»
+const ZOOM = 7;
+
+// ---------- мелочи ----------
+
+/** el('p.muted', {onclick}, 'текст', узел). Текст всегда вставляется как текст, не как HTML. */
+function el(spec, ...rest) {
+  const [tag, ...classes] = spec.split('.');
+  const node = document.createElement(tag);
+  if (classes.length) node.className = classes.join(' ');
+  for (const item of rest.flat()) {
+    if (item === null || item === undefined || item === false) continue;
+    if (item instanceof Node || typeof item !== 'object') node.append(item);
+    else {
+      for (const [k, v] of Object.entries(item)) {
+        if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+        else if (typeof v === 'boolean' && k in node) node[k] = v;
+        else node.setAttribute(k, v);
+      }
+    }
+  }
+  return node;
+}
+
+let toastTimer;
+function toast(text) {
+  toastBox.textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastBox.textContent = ''), 4500);
+}
+
+const store = {
+  get(key) {
+    try { return JSON.parse(localStorage.getItem(`gamezus.${key}`)); } catch { return null; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(`gamezus.${key}`, JSON.stringify(value)); } catch { /* приватный режим */ }
+  },
+};
+
+function playerId() {
+  let id = null;
+  try { id = sessionStorage.getItem('gamezus.player'); } catch { /* приватный режим */ }
+  if (!id) {
+    id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    try { sessionStorage.setItem('gamezus.player', id); } catch { /* приватный режим */ }
+  }
+  return id;
+}
+
+const isMuted = () => store.get('muted') === true;
+initFeel(() => !isMuted());
+
+// ---------- связь ----------
+
+let link = null; // {send, close}
+let state = null;
+let library = store.get('library'); // {id, name, avatar, games} или null: играет без Steam
+
+const mySprite = () => store.get('sprite') ?? 0;
+const send = (msg) => link?.send(msg);
+const introduce = () => send({ type: 'library', games: library?.games ?? [], avatar: library?.avatar ?? mySprite() });
+const invitedTo = () => location.hash.slice(1).toUpperCase();
+const setHash = (code) => history.replaceState(null, '', location.pathname + (code ? `#${code}` : ''));
+
+/** connect: host, guest или solo из net.js. */
+function enter(connect, name, code = '') {
+  if (name) store.set('name', name);
+  redraw = () => cover(el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back')));
+  redraw();
+  let first = true;
+  link = connect({ id: playerId(), name: name || t('player'), code }, {
+    state(next, again) {
+      state = next;
+      render();
+      if (!first && !again) return;
+      const fresh = first;
+      first = false;
+      setHash(next.code);
+      keepAwake();
+      queueMicrotask(() => {
+        introduce();
+        if (fresh && connect !== guest && !library) send({ type: 'settings', source: 'hits' });
+      });
+    },
+    lost: () => toast(t('reconnecting')),
+    error: leave,
+  });
+}
+
+/** Телефон ведущего не должен заснуть. Браузер снимает запрет, когда вкладку прячут, поэтому просим его снова. */
+function keepAwake() {
+  if (link && document.visibilityState === 'visible') navigator.wakeLock?.request('screen').catch(() => {});
+}
+document.addEventListener('visibilitychange', keepAwake);
+
+function leave(text) {
+  link?.close();
+  link = null;
+  state = null;
+  drawn = null;
+  picture = null;
+  home();
+  if (text) toast(text);
+}
+
+addEventListener('pagehide', () => link?.close());
+addEventListener('pageshow', (e) => e.persisted && location.reload());
+addEventListener('beforeunload', (e) => {
+  // Игра живёт во вкладке ведущего: если он её закроет, она закончится для всех.
+  if (state?.isHost && state.players.length > 1) e.preventDefault();
+});
+addEventListener('hashchange', () => !link && home());
+
+// ---------- обложка и вход ----------
+
+let drawn = null;
+let ticker;
+let redraw = () => home(); // экран, который нужно нарисовать заново после смены языка
+
+function langSwitch() {
+  return el('div.seg.langs', { role: 'group', 'aria-label': t('language') }, Object.entries(LANGS).map(([id, name]) =>
+    el('button', { type: 'button', lang: id, 'aria-pressed': String(id === getLang()), onclick: () => {
+      if (id === getLang()) return;
+      setLang(id);
+      document.documentElement.lang = id;
+      drawn = null;
+      if (state) render();
+      else redraw();
+      app.querySelector(`.langs [lang=${id}]`)?.focus({ preventScroll: true });
+    } }, name)));
+}
+
+function soundSwitch() {
+  return el('button.sound', { type: 'button', 'aria-pressed': String(!isMuted()), onclick: (e) => {
+    store.set('muted', !isMuted());
+    e.currentTarget.setAttribute('aria-pressed', String(!isMuted()));
+    sounds.press();
+  } }, t('sound'));
+}
+
+/** Штрихкод из знаков кода комнаты: у каждого выпуска журнала свой. */
+function barcode(code) {
+  const bars = el('span.bars', { 'aria-hidden': 'true' });
+  for (const c of `*${code}*`) {
+    const bits = (c.charCodeAt(0) * 37).toString(2).padStart(12, '1').slice(-9);
+    for (const b of bits) bars.append(el(b === '1' ? 'i.wide' : 'i'));
+  }
+  return bars;
+}
+
+let coverShot = null; // {url, name}: кадр на обложке, один на весь визит
+const coverPicture = el('div.backdrop', { 'aria-hidden': 'true' });
+loadHits().then((hits) => {
+  const game = hits[Math.floor(Math.random() * hits.length)];
+  const image = new Image();
+  image.onload = () => {
+    coverShot = { url: image.src, name: game.name };
+    coverPicture.replaceChildren(image);
+    coverPicture.classList.add('ready');
+    app.querySelector('.credit')?.replaceChildren(game.name);
+  };
+  image.alt = '';
+  image.src = game.shots[0];
+}).catch(() => {}); // останется растровый фон
+
+function cover(...content) {
+  clearInterval(ticker);
+  app.className = 'cover';
+  app.replaceChildren(
+    coverPicture,
+    el('header.masthead', el('div.strip', el('span', t('issue')), langSwitch()), el('h1.logo', 'GAMEZUS')),
+    el('section.sheet', el('p.lead', t('lead')), content),
+    el('p.credit', coverShot?.name));
+}
+
+const legal = () => el('p.legal', t('privacy'), ' ', t('legal'));
+
+function loginScreen(error) {
+  redraw = () => loginScreen(error);
+  const profile = el('input', { type: 'text', placeholder: 'steamcommunity.com/id/…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', required: true });
+  const guestButton = (kind) => el(kind, { type: 'button', onclick: () => {
+    store.set('guest', true);
+    home();
+  } }, t('playAsGuest'));
+  if (!connected()) {
+    cover(el('p', t('notConnected')), guestButton('button.btn'), legal());
+    return;
+  }
+  cover(
+    error && el('p.notice', { role: 'alert' }, error),
+    el('button.btn', { type: 'button', onclick: () => {
+      try { sessionStorage.setItem('gamezus.room', invitedTo()); } catch { /* приватный режим */ }
+      location.assign(loginUrl(location.origin + location.pathname));
+    } }, t('steamLogin')),
+    el('form.row.join', { onsubmit: (e) => {
+      e.preventDefault();
+      connectProfile(profile.value.trim());
+    } }, el('label.field', t('profileLink'), profile), el('button.btn.quiet', { type: 'submit' }, t('connect'))),
+    guestButton('button.link'),
+    legal());
+}
+
+async function connectProfile(user) {
+  redraw = () => cover(el('p.big', t('loadingLibrary')));
+  redraw();
+  try {
+    library = await fetchLibrary(user);
+    store.set('library', library);
+    if (!store.get('name')) store.set('name', library.name.slice(0, 20));
+    home();
+  } catch (e) {
+    loginScreen(t(e instanceof SteamError ? e.message : 'steamDown'));
+  }
+}
+
+function meButton() {
+  const face = avatar({ name: library?.name ?? '', color: 0, avatar: library?.avatar ?? mySprite() });
+  if (library) return el('span.face', face);
+  return el('button.face', { type: 'button', 'aria-label': t('pickSprite'), 'aria-expanded': 'false', onclick: (e) => {
+    const box = app.querySelector('.sprites');
+    box.hidden = !box.hidden;
+    e.currentTarget.setAttribute('aria-expanded', String(!box.hidden));
+  } }, face);
+}
+
+function spritePicker() {
+  return el('div.sprites', { hidden: true, role: 'group', 'aria-label': t('pickSprite') }, Array.from({ length: SPRITE_COUNT }, (_, i) =>
+    el('button', { type: 'button', 'aria-label': t('sprite', { n: i + 1 }), 'aria-pressed': String(mySprite() === i), onclick: (e) => {
+      store.set('sprite', i);
+      for (const b of app.querySelectorAll('.sprites button')) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+      app.querySelector('.face').replaceChildren(avatar({ name: '', color: 0, avatar: i }));
+    } }, avatar({ name: '', color: i % 8, avatar: i }))));
+}
+
+function home() {
+  if (!library && !store.get('guest')) {
+    loginScreen();
+    return;
+  }
+  if (store.get('sprite') === null) store.set('sprite', Math.floor(Math.random() * SPRITE_COUNT));
+  redraw = () => {
+    const typed = app.querySelector('[autocomplete=nickname]')?.value; // смена языка не стирает имя
+    if (typed) store.set('name', typed);
+    home();
+  };
+  const invited = invitedTo();
+  const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
+  const code = el('input.code', { value: invited, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
+  const named = (action) => () => {
+    if (name.value.trim()) action(name.value.trim());
+    else {
+      name.focus();
+      toast(t('needName'));
+    }
+  };
+  const goJoin = named((own) => {
+    if (code.value.trim().length === 5) enter(guest, own, code.value.trim().toUpperCase());
+    else {
+      code.focus();
+      toast(t('needCode'));
+    }
+  });
+  const goCreate = named((own) => enter(host, own));
+  const submit = (action) => ({ onsubmit: (e) => {
+    e.preventDefault();
+    action();
+  } });
+  const join = el('div.row.join', el('label.field', t('roomCode'), code), el(invited ? 'button.btn' : 'button.btn.quiet', { type: invited ? 'submit' : 'button', ...(!invited && { onclick: goJoin }) }, t('join')));
+  const create = el('div.row', el(invited ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', ...(invited && { onclick: goCreate }) }, t('createRoom')),
+    el('button.btn.quiet', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo')));
+  const forget = () => {
+    library = null;
+    store.set('library', null);
+    store.set('guest', null);
+    loginScreen();
+  };
+  cover(
+    el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
+    library ? el('p.row.small', el('span', t('fromSteam', { n: library.games.length })),
+      el('button.link', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
+      el('button.link', { type: 'button', onclick: forget }, t('logout')))
+      : connected() && el('button.link', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')));
+}
+
+// ---------- комната ----------
+
+const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '');
+const isHard = () => state.settings.hard && state.settings.mode !== 'hours';
+
+function bar() {
+  const inGame = !['lobby', 'final'].includes(state.phase);
+  const n = Math.max(1, state.n);
+  return el('header.bar',
+    el('span.logo', 'GAMEZUS'),
+    inGame ? el('span.pageno', el('span.sr', t('roundOf', { n, total: state.settings.rounds })), el('b', { 'aria-hidden': 'true' }, String(n)), el('span', { 'aria-hidden': 'true' }, `/${state.settings.rounds}`)) : langSwitch(),
+    inGame && el('span.modename', modeName()),
+    soundSwitch());
+}
+
+function render() {
+  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}`;
+  const fresh = key !== drawn;
+  drawn = key;
+  if (fresh) {
+    clearInterval(ticker);
+    app.className = `page on-${state.phase}`;
+    if (!['play', 'reveal'].includes(state.phase)) scrollTo(0, 0);
+  }
+  ({ lobby, loading, play: round, reveal: round, final })[state.phase](fresh);
+}
+
+async function copyInvite() {
+  const url = `${location.origin}${location.pathname}#${state.code}`;
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+    navigator.share({ title: 'Gamezus', text: t('inviteText'), url }).catch(() => {}); // игрок закрыл меню
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(t('linkCopied'));
+  } catch {
+    prompt(t('copyLink'), url);
+  }
+}
+
+function segment(name, values, label = String) {
+  return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, label(v))));
+}
+
+const settingRow = (name, values, title, label) => el('div.pick', el('span', title), segment(name, values, label));
+
+function lobby(fresh) {
+  if (fresh) {
+    picture = null;
+    app.replaceChildren(
+      bar(),
+      el('p.notice', { role: 'alert', 'data-notice': '' }),
+      state.solo
+        ? el('section.invite', el('p.big', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
+        : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code), barcode(state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.link', { type: 'button', onclick: () => leave() }, t('logout'))),
+      el('div.lobby',
+        el('section.setup',
+          el('h2', t('mode')),
+          el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
+            el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('i', { 'aria-hidden': 'true' }), el('b', t(id)), el('span', t(`${id}About`))))),
+          el('button.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('hard')), t('hardAbout'))),
+          settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
+          settingRow('rounds', ROUNDS, t('rounds')),
+          settingRow('seconds', SECONDS, t('secondsToAnswer')),
+          el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
+          el('p', { 'data-wait': '' })),
+        el('section.crew', el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }))));
+  }
+  const $ = (s) => app.querySelector(s);
+  $('[data-notice]').hidden = !state.notice;
+  $('[data-notice]').textContent = state.notice ? t(state.notice.key, state.notice) : '';
+  const hoursMode = state.settings.mode === 'hours';
+  for (const b of app.querySelectorAll('[data-set]')) {
+    const only = b.dataset.set === 'source' && hoursMode; // часы есть только в библиотеках
+    b.setAttribute('aria-pressed', String((only ? 'ours' : String(state.settings[b.dataset.set])) === b.dataset.value));
+    b.disabled = !state.isHost || only;
+  }
+  $('.hard').setAttribute('aria-checked', String(isHard()));
+  $('.hard').disabled = !state.isHost || hoursMode;
+  $('[data-start]').hidden = !state.isHost;
+  $('[data-wait]').hidden = state.isHost;
+  $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
+  if (state.solo) {
+    $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
+      const best = record(mode);
+      return el('li', el('span.who', t(mode)), el(best ? 'b' : 'span', best ? String(best) : t('notYet')));
+    }));
+    return;
+  }
+  const seats = MAX_PLAYERS - state.players.length;
+  $('[data-people]').replaceChildren(
+    ...state.players.map((p) => el('li', avatar(p), nameLines(p, p.host && t('host'), p.games ? t('games', { n: p.games }) : t('noSteam')))),
+    seats > 0 ? el('li.empty', t('seats', { n: seats })) : '');
+}
+
+// Рекорды одиночной игры свои для каждого набора настроек.
+const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', state.settings.rounds, state.settings.seconds].join(':');
+const record = (mode) => store.get('records')?.[recordKey(mode)] ?? 0;
+
+function nameLines(p, ...details) {
+  const about = [p.id === state.me && t('you'), ...details].filter(Boolean).join(', ');
+  return el('span.who', el('span.nick', { title: p.name }, p.name), about && el('small', about));
+}
+
+function avatar(p) {
+  const face = el(`span.ava.c${p.color}`, { 'aria-hidden': 'true' });
+  const letter = () => face.replaceChildren([...p.name][0]?.toUpperCase() ?? '?');
+  if (typeof p.avatar === 'number') face.innerHTML = spriteSvg(p.avatar);
+  else if (p.avatar) face.append(el('img', { src: p.avatar, alt: '', referrerpolicy: 'no-referrer', onerror: letter }));
+  else letter();
+  return face;
+}
+
+// ---------- картинка раунда ----------
+
+let picture = null; // {n, image, failed}
+
+function loadPicture(n, url) {
+  if (picture?.n === n) return;
+  const image = new Image();
+  const mine = { n, image, failed: false };
+  picture = mine;
+  image.alt = '';
+  image.draggable = false;
+  const ready = () => picture === mine && send({ type: 'ready', n });
+  image.onload = () => image.decode().catch(() => {}).then(ready);
+  image.onerror = () => {
+    mine.failed = true;
+    ready();
+  };
+  image.src = url;
+}
+
+/** Рамка с кадром. Пока идёт раунд, «Зум» и «Проявка» показывают его постепенно. */
+function frame(r, playing) {
+  loadPicture(state.n, r.image);
+  const { image, failed } = picture;
+  const box = el(`div.frame.${r.kind}`, { role: 'img', 'aria-label': t('picture') });
+  if (failed) {
+    box.append(el('p.big', t('pictureFailed')));
+    return box;
+  }
+  box.append(image);
+  image.style = '';
+  const total = state.settings.seconds * 1000;
+  if (!playing) return box;
+  if (r.kind === 'zoom') {
+    image.style.transformOrigin = `${r.focus[0]}% ${r.focus[1]}%`;
+    image.style.setProperty('--zoom', ZOOM);
+    image.style.animation = `pull ${total * 0.85}ms ${r.leftMs - total}ms cubic-bezier(.3,.5,.4,1) both`;
+  }
+  if (r.kind === 'pixels') {
+    const canvas = el('canvas');
+    image.remove();
+    box.append(canvas);
+    const end = performance.now() + r.leftMs;
+    let shown = -1;
+    box.update = () => {
+      const passed = 1 - Math.max(0, end - performance.now()) / total;
+      const step = Math.min(PIXELS.length - 1, Math.floor(passed * PIXELS.length));
+      if (step === shown || !image.naturalWidth) return;
+      shown = step;
+      canvas.width = PIXELS[step];
+      canvas.height = Math.max(1, Math.round((PIXELS[step] * image.naturalHeight) / image.naturalWidth));
+      const pen = canvas.getContext('2d');
+      pen.imageSmoothingQuality = 'high';
+      pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+    };
+    box.update();
+  }
+  return box;
+}
+
+// ---------- раунд ----------
+
+const seconds = (ms) => t('seconds', { n: number(ms / 1000, 1) });
+const hoursText = (minutes) => t('hoursOf', { n: number(minutes / 60, minutes < 600 ? 1 : 0) });
+const times = (x) => `×${number(x, x % 1 ? 1 : 0)}`;
+const gameLink = (game) => el('a', { href: game.url?.startsWith('https://www.igdb.com/') ? game.url : `https://store.steampowered.com/app/${game.id}/`, target: '_blank', rel: 'noopener noreferrer' }, t(game.url ? 'openInIgdb' : 'openInSteam'));
+const markText = (mark) => t({ right: 'markRight', wrong: 'markWrong', none: 'markNone' }[mark]);
+const markRow = (marks) => el('div.marks', marks.map((m, i) => el(`i.${m}`, { title: t('roundMark', { n: i + 1, mark: markText(m) }), role: 'img', 'aria-label': t('roundMark', { n: i + 1, mark: markText(m) }) })));
+
+function loading(fresh) {
+  if (state.round) loadPicture(state.n, state.round.image);
+  if (!fresh) return;
+  app.replaceChildren(bar(), el('section.stage', el('div.main', el('div.frame.waiting', el('p.big', t(state.n ? 'loadingRound' : 'collecting')), el('div.loader', { 'aria-hidden': 'true' }))), el('aside.side', { 'data-board': '' }, standings())));
+}
+
+function verdict(r) {
+  const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
+  if (r.mine === null) return t('timeUp');
+  if (!r.correct.includes(r.mine)) return t('miss');
+  return multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`;
+}
+
+function ownersText(owners) {
+  if (!owners?.length || state.solo) return owners?.[0]?.minutes ? hoursText(owners[0].minutes) : '';
+  return t('inLibrary', { names: owners.map((o) => (o.minutes ? `${o.name} (${hoursText(o.minutes)})` : o.name)).join(', ') });
+}
+
+function answerButton(o, i) {
+  const player = o.player && state.players.find((p) => p.id === o.player);
+  return el('button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
+    player ? avatar(player) : el('span.key', { 'aria-hidden': 'true' }, String(i + 1)),
+    el('span.text', el('b', o.title), el('small', { 'data-hours': '' })),
+    el('span.picks'));
+}
+
+const nextRound = () => send({ type: 'next', n: state.n });
+
+function round(fresh) {
+  const r = state.round;
+  const playing = state.phase === 'play';
+  if (fresh) {
+    const count = el('b', { 'aria-hidden': 'true' });
+    const game = r.answer ?? r.about;
+    const box = frame(r, playing);
+    const burst = el('div.burst', count);
+    const fuse = el('div.fuse', { 'aria-hidden': 'true' }, el('i'));
+    if (playing) {
+      const total = state.settings.seconds * 1000;
+      fuse.firstChild.style.animation = `burn ${total}ms ${r.leftMs - total}ms linear both`;
+    }
+    app.replaceChildren(bar(), el('section.stage',
+      el('div.main',
+        el('div.photo', box, playing && burst, playing && fuse),
+        el('div.caption', { 'aria-live': 'polite' },
+          playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), game && el('p', game.title)]
+            : [el('p.big', verdict(r)), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
+        el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t(state.n < state.settings.rounds ? 'next' : 'toResults'))),
+      el('aside.side', { 'data-board': '' })));
+    if (playing) {
+      const end = performance.now() + r.leftMs;
+      const update = () => {
+        const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+        count.textContent = left;
+        burst.classList.toggle('hurry', left <= 5);
+        box.update?.();
+      };
+      update();
+      ticker = setInterval(update, 100);
+    } else {
+      const right = r.mine !== null && r.correct.includes(r.mine);
+      sounds[right ? 'right' : 'wrong']();
+      buzz(right ? [14, 40, 22] : 30);
+    }
+  }
+  app.querySelectorAll('.answer').forEach((b, i) => {
+    const right = r.correct?.includes(i) ?? false;
+    b.disabled = !playing || r.mine !== null;
+    b.classList.toggle('mine', r.mine === i);
+    b.classList.toggle('right', right);
+    b.classList.toggle('wrong', !playing && r.mine === i && !right);
+    b.classList.toggle('faded', !playing && !right && r.mine !== i);
+    if (r.minutes) b.querySelector('[data-hours]').textContent = r.minutes[i] === null ? t('notOwned') : hoursText(r.minutes[i]);
+    const picks = (state.solo ? [] : r.picks?.[i] ?? []).map((id) => state.players.find((p) => p.id === id)).filter(Boolean);
+    b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span', { role: 'img', 'aria-label': p.name, title: p.name }, avatar(p))));
+  });
+  app.querySelector('[data-board]').replaceChildren(standings());
+}
+
+// ---------- таблица и итоги ----------
+
+const standings = () => (state.solo ? scoreCard() : board(false));
+
+function scoreCard() {
+  const [me] = state.players;
+  const best = record(state.settings.mode);
+  return el('div.scorecard',
+    el('p', t('points')), el('p.big', String(me.score), me.gained ? el('small', ` +${me.gained}`) : null),
+    el('dl',
+      el('div', el('dt', t('multiplier')), el('dd', times(me.next))),
+      el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
+      el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
+    markRow(me.stats.marks),
+    el('button.link', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('endGame')));
+}
+
+function playerNote(p) {
+  if (!p.online) return t('offline');
+  if (state.phase === 'play') return t(p.answered ? 'answered' : 'thinking');
+  const mark = p.stats.marks.at(-1);
+  if (state.phase !== 'reveal' || !mark) return '';
+  return p.ms === null ? markText(mark) : `${markText(mark)}, ${seconds(p.ms)}`;
+}
+
+/** Таблица игроков. В итогах добавляются среднее время, лучшая серия и отметки по раундам. */
+function board(full) {
+  const list = [...state.players].sort((a, b) => a.place - b.place);
+  const head = ['place', 'player', 'guessed', full ? 'bestStreak' : 'multiplier', full && 'avgTime', full && 'byRound', 'points'].filter(Boolean);
+  return el(full ? 'table.board.full' : 'table.board',
+    el('thead', el('tr', head.map((h) => el(`th.${h}`, { scope: 'col' }, h === 'place' ? el('span.sr', t(h)) : t(h))))),
+    el('tbody', list.map((p) => {
+      const { stats } = p;
+      const move = stats.move ? el(stats.move > 0 ? 'small.up' : 'small.down', { 'aria-label': t(stats.move > 0 ? 'up' : 'down', { n: Math.abs(stats.move) }) }, `${stats.move > 0 ? '▲' : '▼'}${Math.abs(stats.move)}`) : null;
+      const row = el('tr',
+        el('td.place', String(p.place), move),
+        el('th.player', { scope: 'row' }, el('div', avatar(p), full ? nameLines(p) : el('span.who', el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))))),
+        el('td.guessed', `${stats.right}/${stats.total}`),
+        full ? el('td.bestStreak', String(stats.best)) : el('td.multiplier', times(p.next)),
+        full && el('td.avgTime', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
+        full && el('td.byRound', markRow(stats.marks)),
+        el('td.points', String(p.score), p.gained ? el('small', p.multiplier > 1 ? `${p.base} ${times(p.multiplier)}` : `+${p.gained}`) : null));
+      if (p.id === state.me) row.classList.add('me');
+      if (!p.online) row.classList.add('off');
+      if (state.phase === 'play' && p.answered) row.classList.add('done');
+      return row;
+    })));
+}
+
+function final(fresh) {
+  if (!fresh) return;
+  picture = null;
+  sounds.final();
+  const again = el('div.row', el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')), el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode')));
+  const notice = state.notice && el('p.notice', t(state.notice.key, state.notice));
+  if (state.solo) {
+    const [{ score, stats }] = state.players;
+    const best = record(state.settings.mode);
+    if (score > best) store.set('records', { ...store.get('records'), [recordKey(state.settings.mode)]: score });
+    const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
+      : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
+    const fact = (name, value) => el('div', el('dt', name), el('dd', value));
+    app.replaceChildren(bar(), el('section.results',
+      el('h1', t('nPoints', { n: score })), note && el('p.lead', note), notice,
+      el('div.scorecard', el('dl',
+        fact(t('mode'), modeName()),
+        fact(t('guessed'), `${stats.right}/${stats.total}`),
+        fact(t('bestStreak'), String(stats.best)),
+        fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs))), markRow(stats.marks)),
+      again), playedList());
+    return;
+  }
+  const winners = state.players.filter((p) => p.place === 1).map((p) => p.name);
+  const title = !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
+  app.replaceChildren(bar(), el('section.results', el('h1', title), notice, board(true), state.isHost ? again : el('p', t('waitHost'))), playedList());
+}
+
+const playedList = () => el('section.played', el('h2', t('played')), el('ol', state.history.map((g) =>
+  el('li', el('img', { src: g.cover, alt: '', loading: 'lazy' }), el('b', g.title), gameLink(g)))));
+
+// Цифры 1–8 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
+addEventListener('keydown', (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Enter' && state?.solo && state.phase === 'reveal' && !e.target.closest?.('button, a')) nextRound();
+  if (state?.phase === 'play' && /^[1-8]$/.test(e.key)) app.querySelectorAll('.answer')[Number(e.key) - 1]?.click();
+});
+
+function boot() {
+  const query = new URLSearchParams(location.search);
+  if (!query.has('openid.mode')) {
+    home();
+    return;
+  }
+  let room = '';
+  try { room = sessionStorage.getItem('gamezus.room') ?? ''; } catch { /* приватный режим */ }
+  setHash(room); // ответ Steam не остаётся в адресе и истории
+  const id = loggedInId(query);
+  if (id) connectProfile(id);
+  else loginScreen(query.get('openid.mode') === 'cancel' ? undefined : t('loginFailed'));
+}
+
+document.documentElement.lang = getLang();
+boot();

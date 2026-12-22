@@ -1,0 +1,6 @@
+name = "gamezus"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ORIGINS = "https://shathardcore.github.io"

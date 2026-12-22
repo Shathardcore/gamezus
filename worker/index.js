@@ -1,0 +1,78 @@
+// Посредник между игрой, Steam и IGDB: прячет ключи и разрешает браузеру читать ответы. Ничего не хранит.
+// Секреты STEAM_KEY, TWITCH_ID, TWITCH_SECRET и переменная ORIGINS (адреса игры через запятую) задаются в настройках Cloudflare.
+import { isPage, world } from './igdb.js';
+import { STEAM, itemsUrl, toDetails } from './steam.js';
+
+const MAX_IDS = 50;
+const MAX_GAMES = 5000;
+
+class Refusal extends Error {
+  constructor(code, status) {
+    super(code);
+    this.status = status;
+  }
+}
+
+async function steam(path, params, key) {
+  const response = await fetch(`${STEAM}/${path}/?${new URLSearchParams({ ...params, key })}`);
+  if (response.status === 429) throw new Refusal('busy', 429);
+  if (!response.ok) throw new Refusal('steamDown', 502);
+  return (await response.json()).response ?? {};
+}
+
+/** Понимает SteamID64, ссылку на профиль и короткое имя из ссылки. */
+async function steamId(user, key) {
+  const [, kind, value] = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/(id|profiles)\/([^/?#]+)/i.exec(user) ?? [null, null, user];
+  if (/^7656119\d{10}$/.test(value)) return value;
+  if (kind === 'profiles' || !/^[\w-]{2,64}$/.test(value)) throw new Refusal('noProfile', 404);
+  const { steamid } = await steam('ISteamUser/ResolveVanityURL/v1', { vanityurl: value }, key);
+  if (!steamid) throw new Refusal('noProfile', 404);
+  return steamid;
+}
+
+async function library(user, key) {
+  const id = await steamId(user.trim(), key);
+  const [{ players }, owned] = await Promise.all([
+    steam('ISteamUser/GetPlayerSummaries/v2', { steamids: id }, key),
+    steam('IPlayerService/GetOwnedGames/v1', { steamid: id, include_appinfo: 'true', include_played_free_games: 'true' }, key),
+  ]);
+  if (!players?.length) throw new Refusal('noProfile', 404);
+  if (!owned.games?.length) throw new Refusal(owned.game_count === 0 ? 'noGames' : 'private', 403); // закрытый профиль приходит пустым ответом
+  const games = owned.games.sort((a, b) => b.playtime_forever - a.playtime_forever).slice(0, MAX_GAMES);
+  return { id, name: players[0].personaname, avatar: players[0].avatarmedium, games: games.map((g) => [g.appid, g.name, g.playtime_forever]) };
+}
+
+async function details(ids, key) {
+  const list = [...new Set(ids.split(',').filter((id) => /^\d{1,10}$/.test(id)).map(Number))].slice(0, MAX_IDS);
+  if (!list.length) throw new Refusal('badRequest', 400);
+  const response = await fetch(itemsUrl(list, key));
+  if (!response.ok) throw new Refusal(response.status === 429 ? 'busy' : 'steamDown', 502);
+  return toDetails(await response.json());
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const origin = request.headers.get('Origin') ?? '';
+    const allowed = (env.ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean);
+    const headers = { 'Content-Type': 'application/json; charset=utf-8', Vary: 'Origin' };
+    const reply = (body, status = 200, age = 0) => new Response(JSON.stringify(body), { status, headers: { ...headers, 'Cache-Control': age ? `public, max-age=${age}` : 'no-store' } });
+    if (!allowed.includes(origin)) return reply({ error: 'origin' }, 403);
+    headers['Access-Control-Allow-Origin'] = origin;
+    if (request.method !== 'GET') return reply({ error: 'badRequest' }, 405);
+    const page = Number(url.searchParams.get('page') ?? 0);
+    const forWorld = url.pathname === '/world';
+    if (forWorld && !isPage(page)) return reply({ error: 'badRequest' }, 400);
+    if (forWorld ? !env.TWITCH_ID || !env.TWITCH_SECRET : !env.STEAM_KEY) return reply({ error: 'noKey' }, 500);
+    try {
+      if (forWorld) return reply(await world(page, env), 200, 86400);
+      if (url.pathname === '/library') return reply(await library(url.searchParams.get('user') ?? '', env.STEAM_KEY));
+      if (url.pathname === '/games') return reply(await details(url.searchParams.get('ids') ?? '', env.STEAM_KEY), 200, 86400);
+      return reply({ error: 'badRequest' }, 404);
+    } catch (e) {
+      if (e instanceof Refusal) return reply({ error: e.message }, e.status);
+      console.error(e.name); // текст ошибки может содержать адрес с ключом
+      return reply({ error: 'steamDown' }, 502);
+    }
+  },
+};

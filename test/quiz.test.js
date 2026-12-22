@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { MODES, Room, likeness, plainName, sanitizeAvatar, sanitizeGames } from '../js/game.js';
+import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
+import { loggedInId, loginUrl } from '../js/steam.js';
+import worker from '../worker/index.js';
+import { toDetails } from '../worker/steam.js';
+
+const describe = (id, name = `Game ${id}`, tags = [id % 7, id % 3]) => ({ id, name, cover: `https://x/${id}/header.jpg`, shots: [`https://x/${id}/1.jpg`, `https://x/${id}/2.jpg`], tags });
+const hits = Array.from({ length: 60 }, (_, i) => describe(1000 + i, `Hit ${i}x`));
+const everywhere = Array.from({ length: 30 }, (_, i) => ({ ...describe(-1 - i, `Console ${i}x`), url: `https://www.igdb.com/games/${i}` }));
+const details = { hits: async () => hits, world: async () => everywhere, games: async (ids) => ids.filter((id) => id !== 13).map((id) => hits.find((h) => h.id === id) ?? describe(id)) };
+const library = (from, n, minutes = 120) => Array.from({ length: n }, (_, i) => [from + i, `Game ${from + i}`, minutes]);
+
+async function setup(t, options = {}, source = details) {
+  const room = new Room('TESTS', source, { loadMs: 300, revealMs: 20, ...options });
+  t.after(() => room.close());
+  const client = (id, onState = () => {}) => {
+    const c = { all: [], waiters: new Set() };
+    const send = (m) => {
+      const copy = structuredClone(m); // как при настоящей передаче
+      setImmediate(() => {
+        c.last = copy;
+        c.all.push(copy);
+        if (copy.phase === 'loading' && copy.round) c.send({ type: 'ready', n: copy.n });
+        onState(copy, c);
+        c.waiters.forEach((w) => w());
+      });
+    };
+    c.send = (m) => room.handle(id, structuredClone(m));
+    c.leave = () => room.leave(id, send);
+    c.until = (check) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timeout: ${JSON.stringify(c.last)?.slice(0, 400)}`)), 4000);
+      const w = () => {
+        if (!c.last || !check(c.last)) return;
+        clearTimeout(timer);
+        c.waiters.delete(w);
+        resolve(c.last);
+      };
+      c.waiters.add(w);
+      w();
+    });
+    c.joined = room.join({ id, name: id, send });
+    return c;
+  };
+  return { client, room };
+}
+const answerWith = (choice) => (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice });
+
+for (const mode of MODES) for (const hard of [false, true]) {
+  test(`игра целиком: ${mode}${hard ? ', хард' : ''}`, async (t) => {
+    const { client } = await setup(t);
+    const [a, b, c] = ['anna', 'boris', 'vera'].map((id, i) => client(id, answerWith(i)));
+    a.send({ type: 'library', games: library(1, 40, 600) });
+    b.send({ type: 'library', games: library(20, 40, 90) });
+    c.send({ type: 'library', games: library(30, 40, 30) });
+    a.send({ type: 'settings', mode, hard, rounds: 5 });
+    a.send({ type: 'start' });
+    const end = await a.until((m) => m.phase === 'final');
+    assert.equal(end.history.length, 5);
+    assert.equal(new Set(end.history.map((h) => h.id)).size, 5);
+    assert.ok(!end.history.some((h) => h.id === 13)); // не игра: описания нет
+    for (const m of a.all.filter((s) => s.phase === 'play')) {
+      assert.equal(m.round.correct, null);
+      assert.equal(m.round.answer, null);
+      assert.equal(m.round.options.length, mode === 'hours' ? 3 : 4);
+      assert.equal(new Set(m.round.options.map((o) => o.title)).size, m.round.options.length);
+    }
+    for (const m of a.all.filter((s) => s.phase === 'reveal')) {
+      if (mode === 'hours') {
+        const best = Math.max(...m.round.minutes);
+        assert.deepEqual(m.round.correct, m.round.minutes.flatMap((x, i) => (x === best ? [i] : [])));
+      } else assert.equal(m.round.options[m.round.correct[0]].title, m.round.answer.title);
+    }
+  });
+}
+
+test('хиты идут без библиотек, а наши игры без библиотек просят подключить Steam', async (t) => {
+  const { client } = await setup(t, { solo: true });
+  const a = client('anna', answerWith(0));
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'needGames');
+  a.send({ type: 'settings', source: 'hits', rounds: 5 });
+  a.send({ type: 'settings', mode: 'hours' });
+  assert.equal((await a.until((m) => m.settings.source === 'hits')).settings.mode, 'shot');
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.phase === 'final')).history.length, 5);
+});
+
+test('«Все платформы» играют без библиотек и без запросов к Steam', async (t) => {
+  const { client } = await setup(t, { solo: true }, { ...details, games: async () => assert.fail('лишний запрос') });
+  const a = client('anna', answerWith(0));
+  a.send({ type: 'settings', source: 'world', rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(end.history.length, 5);
+  assert.ok(end.history.every((h) => h.id < 0 && h.url));
+});
+
+test('посредник: игры из IGDB', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push([String(url), init]);
+    if (url.includes('oauth2')) return Response.json({ access_token: 'TOKEN', expires_in: 5000000 });
+    return Response.json([{ id: 7, name: 'Bloodborne', url: 'https://www.igdb.com/games/bloodborne', cover: { image_id: 'c' }, screenshots: [{ image_id: 's' }], genres: [12] }, { id: 8, name: 'x' }]);
+  };
+  const env = { TWITCH_ID: 'i', TWITCH_SECRET: 'SECRET', ORIGINS: 'https://a.example' };
+  const get = (page) => worker.fetch(new Request(`https://w.example/world?page=${page}`, { headers: { Origin: 'https://a.example' } }), env);
+  const list = await (await get(0)).json();
+  assert.deepEqual(list.map((g) => [g.id, g.tags]), [[-7, [1012]]]);
+  await get(1);
+  assert.equal(calls.filter(([u]) => u.includes('oauth2')).length, 1);
+  assert.match(calls.at(-1)[1].body, /offset 250/);
+  assert.equal((await get(99)).status, 400);
+});
+
+test('«Кто наиграл больше» требует трёх игроков с играми', async (t) => {
+  const { client } = await setup(t);
+  const a = client('anna');
+  client('boris');
+  a.send({ type: 'library', games: library(1, 40) });
+  a.send({ type: 'settings', mode: 'hours' });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'needOwners');
+});
+
+test('Steam не отвечает: игра возвращается в комнату', async (t) => {
+  const { client } = await setup(t, {}, { hits: async () => { throw new Error('x'); }, games: async () => { throw new Error('x'); } });
+  const a = client('anna');
+  a.send({ type: 'library', games: library(1, 40) });
+  a.send({ type: 'start' });
+  const m = await a.until((s) => s.notice);
+  assert.equal(m.notice.key, 'noPictures');
+  assert.equal(m.phase, 'lobby');
+});
+
+test('серия умножает очки до ×2, ошибка обнуляет серию', async (t) => {
+  const { client, room } = await setup(t, { solo: true });
+  const a = client('anna', (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice: m.n === 5 ? (room.round.correct[0] + 1) % 4 : room.round.correct[0] }));
+  a.send({ type: 'settings', source: 'hits', rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  const seen = [1, 2, 3, 4, 5].map((n) => a.all.find((m) => m.phase === 'reveal' && m.n === n).players[0]);
+  assert.deepEqual(seen.map((p) => p.multiplier), [1, 1.3, 1.6, 2, 1]);
+  assert.equal(end.players[0].score, seen.reduce((s, p) => s + p.gained, 0));
+  assert.equal(end.players[0].stats.best, 4);
+});
+
+test('хард берёт похожие игры', async (t) => {
+  const room = new Room('X', details);
+  t.after(() => room.close());
+  room.spare = new Map();
+  room.settings.hard = true;
+  const pool = [...Array(9)].map((_, i) => describe(i + 1, `Shooter ${i}`, [1, 2, 3])).concat([...Array(30)].map((_, i) => describe(i + 50, `Farm ${i}`, [8, 9])));
+  assert.ok(room.rivals(pool[0], pool).every((g) => g.name.startsWith('Shooter')));
+  assert.ok(likeness(pool[0], pool[1]) > likeness(pool[0], pool[10]));
+});
+
+test('переиздания считаются одной игрой', () => {
+  assert.equal(plainName('The Elder Scrolls V: Skyrim Special Edition'), plainName('The Elder Scrolls V: Skyrim'));
+  assert.equal(plainName('DARK SOULS™: REMASTERED'), plainName('Dark Souls'));
+  assert.notEqual(plainName('Portal'), plainName('Portal 2'));
+  assert.equal(plainName('The'), 'the');
+});
+
+test('чужие данные очищаются', () => {
+  assert.equal(sanitizeGames([[1, 'A', 5], [2, '', 5], ['3', 'C', 1], null, [4, 'D', NaN], [-1, 'E', 1]]).size, 2);
+  assert.equal(sanitizeGames('x').size, 0);
+  assert.equal(sanitizeAvatar(3), 3);
+  assert.equal(sanitizeAvatar(99), null);
+  assert.equal(sanitizeAvatar('https://evil.example/a.png'), null);
+  assert.equal(sanitizeAvatar('https://avatars.steamstatic.com.evil.example/a.png'), null);
+  assert.ok(sanitizeAvatar('https://avatars.steamstatic.com/abc_medium.jpg'));
+});
+
+test('комната вмещает 8 игроков, ведущий сменяется', async (t) => {
+  const { client } = await setup(t);
+  const all = Array.from({ length: 9 }, (_, i) => client(`p${i}`));
+  assert.equal(all[8].joined, null);
+  all[0].leave();
+  assert.equal((await all[1].until((m) => m.players.length === 7 && m.isHost)).isHost, true);
+});
+
+test('вход через Steam', () => {
+  const url = new URL(loginUrl('https://shathardcore.github.io/gamezus/'));
+  assert.equal(url.searchParams.get('openid.realm'), 'https://shathardcore.github.io');
+  const q = (id) => new URLSearchParams({ 'openid.claimed_id': id });
+  assert.equal(loggedInId(q('https://steamcommunity.com/openid/id/76561197960287930')), '76561197960287930');
+  assert.equal(loggedInId(q('https://evil.example/openid/id/76561197960287930')), null);
+  assert.equal(loggedInId(q('')), null);
+});
+
+const item = (over = {}) => ({ success: 1, type: 0, appid: 620, name: 'Portal 2', tagids: [1], assets: { asset_url_format: 'steam/apps/620/${FILENAME}?t=1', header: 'header.jpg' }, screenshots: { all_ages_screenshots: [{ filename: 'steam/apps/620/a.jpg' }] }, ...over });
+test('описания: программы, взрослые игры и игры без кадров пропускаются', () => {
+  const list = toDetails({ response: { store_items: [item(), item({ type: 6 }), item({ content_descriptorids: [3] }), item({ screenshots: {} }), item({ success: 2 })] } });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].cover, 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/620/header.jpg?t=1');
+});
+
+test('посредник: чужие сайты, ключ и закрытые профили', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  const asked = [];
+  let owned = { game_count: 1, games: [{ appid: 620, name: 'Portal 2', playtime_forever: 60 }] };
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    const answer = url.includes('ResolveVanityURL') ? { success: 1, steamid: '76561197960287930' } : url.includes('PlayerSummaries') ? { players: [{ personaname: 'Gabe', avatarmedium: 'a' }] } : url.includes('GetItems') ? { store_items: [item()] } : owned;
+    return Response.json({ response: answer });
+  };
+  const env = { STEAM_KEY: 'SECRET', ORIGINS: 'https://a.example, https://b.example' };
+  const get = (path, origin = 'https://b.example') => worker.fetch(new Request(`https://w.example${path}`, { headers: origin ? { Origin: origin } : {} }), env);
+  assert.equal((await get('/library?user=gabe', 'https://evil.example')).status, 403);
+  assert.equal(asked.length, 0);
+  for (const user of ['gabe', 'https://steamcommunity.com/id/gabe/', 'steamcommunity.com/profiles/76561197960287930', '76561197960287930']) {
+    const reply = await get(`/library?user=${encodeURIComponent(user)}`);
+    assert.equal(reply.headers.get('Access-Control-Allow-Origin'), 'https://b.example');
+    const text = await reply.text();
+    assert.ok(!text.includes('SECRET'));
+    assert.deepEqual(JSON.parse(text).games, [[620, 'Portal 2', 60]]);
+  }
+  assert.equal((await (await get('/library?user=../../x')).json()).error, 'noProfile');
+  owned = {};
+  assert.equal((await (await get('/library?user=gabe')).json()).error, 'private');
+  owned = { game_count: 0 };
+  assert.equal((await (await get('/library?user=gabe')).json()).error, 'noGames');
+  assert.equal((await (await get('/games?ids=620,x')).json())[0].name, 'Portal 2');
+  assert.equal((await get('/games?ids=')).status, 400);
+});
+
+test('тексты есть на трёх языках с одинаковыми метками', () => {
+  const marks = (s) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort().join();
+  for (const [key, list] of Object.entries(texts)) {
+    assert.equal(list.length, Object.keys(LANGS).length, key);
+    for (const s of list) assert.equal(marks(s), marks(list[0]), key);
+    if (list[0].includes('|')) assert.deepEqual(list.map((s) => s.split('|').length), [3, 3, 2], key);
+  }
+  setLang('ru');
+  assert.equal(tr('games', { n: 2 }), '2 игры');
+});
