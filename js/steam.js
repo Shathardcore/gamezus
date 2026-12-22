@@ -2,7 +2,7 @@
 import { API } from './config.js';
 
 const BATCH = 50;
-const WORLD_PAGES = [0, 1, 2, 3];
+const WORLD_PAGES = [0, 1, 2, 3, 4];
 const PROFILE = 'https://steamcommunity.com/openid/id/';
 
 export class SteamError extends Error {}

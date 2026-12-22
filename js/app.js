@@ -231,7 +231,7 @@ function langSwitch() {
 }
 
 function soundSwitch() {
-  return el('button.sound', { type: 'button', 'aria-pressed': String(!isMuted()), onclick: (e) => {
+  return el('button.btn.quiet.slim.sound', { type: 'button', 'aria-pressed': String(!isMuted()), onclick: (e) => {
     store.set('muted', !isMuted());
     e.currentTarget.setAttribute('aria-pressed', String(!isMuted()));
     sounds.press();
@@ -299,7 +299,7 @@ function installHint() {
   const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !navigator.install && !isApple) });
   if (box.hidden) return box;
   const steps = el('p.notice', { hidden: true }, t('installSteps'));
-  box.append(el('button.btn.quiet.small', { type: 'button', onclick: async () => {
+  box.append(el('button.btn.quiet.slim', { type: 'button', onclick: async () => {
     if (navigator.install) {
       // Событие приходит не всегда, а этот вызов откроет окно установки или уже установленную игру.
       try {
@@ -346,7 +346,7 @@ function loginScreen(error) {
       e.preventDefault();
       connectProfile(profile.value.trim());
     } }, el('label.field', t('profileLink'), profile), el('button.btn.quiet', { type: 'submit' }, t('connect'))),
-    guestButton('button.link'),
+    guestButton('button.btn.quiet.slim'),
     installHint(), legal());
 }
 
@@ -451,9 +451,9 @@ function home() {
     back,
     el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
     library ? el('p.row.small', el('span', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
-      el('button.link', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
-      el('button.link', { type: 'button', onclick: forget }, t('logout')))
-      : connected() && el('button.link', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')),
+      el('button.btn.quiet.slim', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
+      el('button.btn.quiet.slim', { type: 'button', onclick: forget }, t('logout')))
+      : connected() && el('button.btn.quiet.slim', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')),
     installHint());
 }
 
@@ -527,7 +527,7 @@ function lobby(fresh) {
       el('p.notice', { role: 'alert', 'data-notice': '' }),
       state.solo
         ? el('section.invite', el('p.big', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
-        : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.link', { type: 'button', onclick: () => leave() }, t('logout'))),
+        : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
           state.solo && el('div.paces', el('h2', t('howToPlay')), segment('pace', PACES, t), el('p', { 'data-pace': '' })),
@@ -813,7 +813,7 @@ const isDraw = () => isDuel() && !fighters().some((p) => p.hurt || (p.hearts && 
 const seconds = (ms) => t('seconds', { n: number(ms / 1000, 1) });
 const hoursText = (minutes) => minutes < 60 ? t('minutesOf', { n: minutes }) : t('hoursOf', { n: number(minutes / 60, minutes < 600 ? 1 : 0) });
 const times = (x) => `×${number(x, x % 1 ? 1 : 0)}`;
-const gameLink = (game) => el('a', { href: game.url?.startsWith('https://www.igdb.com/') ? game.url : `https://store.steampowered.com/app/${game.id}/`, target: '_blank', rel: 'noopener noreferrer' }, t(game.url ? 'openInIgdb' : 'openInSteam'));
+const gameLink = (game) => el('a.btn.quiet.slim', { href: game.url?.startsWith('https://www.igdb.com/') ? game.url : `https://store.steampowered.com/app/${game.id}/`, target: '_blank', rel: 'noopener noreferrer' }, t(game.url ? 'openInIgdb' : 'openInSteam'));
 const markText = (mark) => t({ right: 'markRight', wrong: 'markWrong', none: 'markNone' }[mark]);
 const markRow = (marks) => el('div.marks', marks.map((m, i) => el(`i.${m}`, { title: t('roundMark', { n: i + 1, mark: markText(m) }), role: 'img', 'aria-label': t('roundMark', { n: i + 1, mark: markText(m) }) })));
 
@@ -899,7 +899,7 @@ function guessBox() {
     if (text) answer(text);
     else toast(t(hard ? 'typeFull' : 'pickHint'));
   } }, el('div.row', input, hard && el('button.btn', { type: 'submit' }, t('sendAnswer'))), !hard && list, !hard && none,
-  el('div.foot', el('ul.misses', { 'aria-live': 'polite' }), el('button.link', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, skip: true }) }, t(isCalm() ? 'openHint' : 'giveUp'))));
+  el('div.foot', el('ul.misses', { 'aria-live': 'polite' }), el('button.btn.quiet.slim', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, skip: true }) }, t(isCalm() ? 'openHint' : 'giveUp'))));
 }
 
 /** Показывает промахи и сколько попыток осталось. Поле остаётся в фокусе, чтобы сразу вводить дальше. */
@@ -911,7 +911,7 @@ function showMisses({ misses, triesLeft }) {
   if (isCalm()) {
     app.querySelector('.frame').step?.(misses.length);
     app.querySelectorAll('.steps i').forEach((i, at) => i.classList.toggle('used', at < misses.length));
-    if (triesLeft === 1) app.querySelector('.foot .link').textContent = t('giveUp'); // открывать больше нечего
+    if (triesLeft === 1) app.querySelector('.foot .btn').textContent = t('giveUp'); // открывать больше нечего
   }
   // Серию называем, только когда она точно известна.
   list.replaceChildren(...misses.filter((m) => m.text !== null).map(({ text, series }) => el('li', el('s', text), series !== null && el(series ? 'b.same' : 'span', t(series ? 'sameSeries' : 'otherSeries')))));
@@ -1029,7 +1029,7 @@ function scoreCard() {
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
       el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
-    el('button.link', { type: 'button', onclick: () => {
+    el('button.btn.quiet.slim', { type: 'button', onclick: () => {
       keepEndless();
       send({ type: 'lobby' });
     } }, t('endGame')));

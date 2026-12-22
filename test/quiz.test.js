@@ -124,7 +124,7 @@ test('посредник: игры из IGDB', async (t) => {
   assert.deepEqual(list.map((g) => [g.id, g.tags]), [[-7, [1012]]]);
   await get(1);
   assert.equal(calls.filter(([u]) => u.includes('oauth2')).length, 1);
-  assert.match(calls.at(-1)[1].body, /offset 250/);
+  assert.match(calls.at(-1)[1].body, /offset 500/);
   assert.equal((await get(99)).status, 400);
 });
 

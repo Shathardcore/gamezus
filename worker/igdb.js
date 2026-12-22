@@ -1,7 +1,8 @@
 // Известные игры всех платформ из IGDB. Правила IGDB разрешают хранить и отдавать эти данные.
-const PAGE = 250;
-const PAGES = 4;
-const SHOTS = 6;
+const PAGE = 500; // больше за раз IGDB не отдаёт
+const PAGES = 5;
+const SHOTS = 5;
+const RETRIES = 3; // IGDB разрешает четыре запроса в секунду
 const EROTIC = 42;
 const MIN_VOTES = 60;
 const image = (size, id) => `https://images.igdb.com/igdb/image/upload/t_${size}/${id}.jpg`;
@@ -40,12 +41,16 @@ async function token(env) {
   return value;
 }
 
-async function igdb(path, body, env) {
+async function igdb(path, body, env, tries = RETRIES) {
   const response = await fetch(`https://api.igdb.com/v4/${path}`, {
     method: 'POST',
     headers: { 'Client-ID': env.TWITCH_ID, Authorization: `Bearer ${await token(env)}` },
     body,
   });
+  if (response.status === 429 && tries > 0) {
+    await new Promise((r) => setTimeout(r, 400 + Math.random() * 600));
+    return igdb(path, body, env, tries - 1);
+  }
   if (!response.ok) {
     if (response.status === 401) pass = null;
     throw new Error('igdb');
