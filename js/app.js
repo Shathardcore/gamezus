@@ -275,9 +275,9 @@ function cover(...content) {
     el('section.sheet', el('p.lead', t('lead')), content));
 }
 
-// Установка приложением: Chrome и Edge присылают событие, на iPhone это делают через меню «Поделиться».
+// Установка приложением: новый Chrome умеет navigator.install, другие браузеры присылают событие, на iPhone это делают через меню «Поделиться».
 let installEvent = null;
-const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
@@ -285,15 +285,27 @@ addEventListener('beforeinstallprompt', (e) => {
   app.querySelector('[data-install]')?.replaceWith(installHint());
 });
 addEventListener('appinstalled', () => {
+  installed = true;
   installEvent = null;
   app.querySelector('[data-install]')?.replaceWith(installHint());
 });
 
 function installHint() {
-  const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !isApple) });
+  const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !navigator.install && !isApple) });
   if (box.hidden) return box;
   const steps = el('p.notice', { hidden: true }, t('installSteps'));
   box.append(el('button.btn.quiet.small', { type: 'button', onclick: async () => {
+    if (navigator.install) {
+      // Событие приходит не всегда, а этот вызов откроет окно установки или уже установленную игру.
+      try {
+        await navigator.install();
+      } catch (e) {
+        if (e.name === 'AbortError') return; // игрок передумал
+        console.warn('install', e);
+        toast(t('installFailed'));
+      }
+      return;
+    }
     if (!installEvent) {
       steps.hidden = !steps.hidden;
       return;

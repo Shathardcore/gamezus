@@ -48,6 +48,7 @@ const TEXT = {
   hostUnreachable: ['Не получилось соединиться. Попробуй другую сеть.', 'Не вдалося зʼєднатися. Спробуй іншу мережу.', 'Could not connect. Try another network.'],
   oldVersion: ['Версии игры разные. Обновите страницу.', 'Версії гри різні. Оновіть сторінку.', 'Game versions differ. Reload the page.'],
   install: ['Установить приложение', 'Встановити застосунок', 'Install app'],
+  installFailed: ['Не получилось. Попробуй в меню браузера: «Трансляция, сохранение и отправка», затем «Установить страницу как приложение»', 'Не вийшло. Спробуй у меню браузера: «Трансляція, збереження й надсилання», потім «Установити сторінку як додаток»', 'That did not work. Try the browser menu: Cast, save and share, then Install page as app'],
   installSteps: ['Нажми «Поделиться», затем «На экран „Домой“»', 'Натисни «Поширити», потім «На початковий екран»', 'Tap Share, then Add to Home Screen'],
   roomClosed: ['Ведущий закрыл комнату', 'Ведучий закрив кімнату', 'The host closed the room'],
   backToRoom: ['Вернуться в комнату {code}', 'Повернутися в кімнату {code}', 'Return to room {code}'],
