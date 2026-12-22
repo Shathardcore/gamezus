@@ -1,9 +1,11 @@
 // Правила: комната, выбор игр, раунды и очки. Работает во вкладке ведущего, сети и экранов не касается.
 
+import { canon, isRight, plainName } from './names.js';
+
 export const MODES = ['shot', 'zoom', 'pixels', 'hours'];
 export const SOURCES = ['ours', 'hits', 'world'];
 export const ROUNDS = [5, 10, 15, 20];
-export const SECONDS = [10, 20, 30];
+export const SECONDS = [15, 30, 45];
 export const MAX_PLAYERS = 8;
 export const SPRITES = 12;
 const MAX_GAMES = 5000;
@@ -12,7 +14,8 @@ const MIN_OWNERS = 3; // вдвоём «Кто наиграл больше» р�
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const FAMOUS = 400;
-const RIVALS = 6; // в харде неверные варианты берутся из стольких самых похожих игр
+const TYPING_MS = 3000; // столько времени на ввод названия не отнимает очков
+const MAX_NAMES = 4000; // подсказок на всю игру: больше незачем гонять по сети
 
 const randomInt = (n) => Math.floor(Math.random() * n);
 
@@ -26,12 +29,6 @@ export function shuffle(list) {
 }
 
 const multiplier = (streak) => MULTIPLIERS[Math.min(streak, MULTIPLIERS.length) - 1] ?? 1;
-
-/** Название без значков, регистра и слов об издании: переиздание той же игры не должно быть вторым вариантом. */
-export const plainName = (name) => name.toLowerCase()
-  .replace(/[™®©]/g, '')
-  .replace(/\b(the|game of the year|goty|definitive|enhanced|special|complete|ultimate|deluxe|legendary|anniversary|remastered|remaster|director'?s cut|edition|redux|classic|legacy|demo|beta)\b/g, ' ')
-  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || name.toLowerCase();
 
 export function sanitizeGames(raw) {
   const games = new Map();
@@ -58,13 +55,14 @@ export class Room {
     Object.assign(this, { code, details, loadMs, revealMs, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'shot', source: 'ours', hard: false, rounds: 10, seconds: 20 };
+    this.settings = { mode: 'shot', source: 'ours', hard: false, rounds: 10, seconds: 30 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
     this.n = 0;
     this.notice = null; // {key, n}: каждый игрок видит текст на своём языке
     this.gameId = 0;
+    this.names = []; // подсказки к вводу
     this.history = [];
   }
 
@@ -84,6 +82,7 @@ export class Room {
     }
     p.send = send;
     this.pickHost();
+    this.sendNames(p); // вошёл посреди игры или вернулся после обрыва
     this.broadcast();
     return p;
   }
@@ -163,6 +162,7 @@ export class Room {
     clearTimeout(this.timer);
     this.phase = 'lobby';
     this.round = null;
+    this.names = [];
     this.notice = notice;
     for (const p of [...this.players.values()]) if (!p.send) this.players.delete(p.id);
     this.pickHost();
@@ -176,6 +176,7 @@ export class Room {
     this.round = null;
     this.n = 0;
     this.history = [];
+    this.names = [];
     this.notice = null;
     for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats() });
     this.broadcast();
@@ -185,7 +186,14 @@ export class Room {
     });
     if (gameId !== this.gameId) return;
     if (failed) this.toLobby(failed);
-    else this.nextRound();
+    else {
+      for (const p of this.online()) this.sendNames(p);
+      this.nextRound();
+    }
+  }
+
+  sendNames(p) {
+    if (this.names.length) p.send({ type: 'names', names: this.names });
   }
 
   // ---------- выбор игр ----------
@@ -193,7 +201,7 @@ export class Room {
   /** Собирает раунды на всю игру. Возвращает причину, если играть не во что. */
   async prepare() {
     const { mode, source, rounds } = this.settings;
-    // Готовые описания: из них же берутся неверные варианты, если своих игр мало.
+    // Готовые описания: их названия попадают и в подсказки, чтобы маленькая библиотека не выдавала ответ.
     const bank = source === 'world' && mode !== 'hours' ? await this.details.world() : await this.details.hits().catch(() => []);
     const pool = new Map();
     this.contenders = this.online().filter((p) => p.games.size);
@@ -212,7 +220,6 @@ export class Room {
 
     this.bank = new Map(bank.map((g) => [g.id, g]));
     const famous = new Set(bank.slice(0, FAMOUS).map((g) => g.id)); // список начинается с самых известных
-    this.spare = new Map(); // все загруженные описания: из них берутся неверные варианты
     let chosen = await this.choose(pool, famous, rounds);
     if (chosen.length < Math.min(rounds, pool.size) && this.used.size) {
       this.used.clear(); // всё уже показывали, начинаем пул заново
@@ -220,8 +227,9 @@ export class Room {
       const more = await this.choose(new Map([...pool].filter(([id]) => !repeat.has(id))), famous, rounds - chosen.length);
       chosen = [...chosen, ...more];
     }
-    this.queue = chosen.map((g) => (mode === 'hours' ? this.hoursRound(g) : this.pictureRound(g, bank))).filter(Boolean);
+    this.queue = chosen.map((g) => (mode === 'hours' ? this.hoursRound(g) : this.pictureRound(g)));
     if (!this.queue.length) return { key: 'noPictures' };
+    if (mode !== 'hours') this.names = nameList([...chosen, ...bank, ...pool.values()]);
     return null;
   }
 
@@ -237,7 +245,6 @@ export class Room {
       for (const { id } of batch) {
         const g = this.bank.get(id) ?? loaded.get(id);
         if (!g) continue;
-        this.spare.set(g.id, g);
         const plain = plainName(g.name);
         if (names.has(plain) || chosen.length >= count) continue;
         names.add(plain);
@@ -273,32 +280,9 @@ export class Room {
     return order;
   }
 
-  /** Три неверных варианта: в обычной игре случайные, в харде самые похожие по меткам Steam. */
-  rivals(answer, bank) {
-    const taken = [plainName(answer.name)];
-    const picked = [];
-    const own = [...this.spare.values()];
-    const candidates = this.settings.hard
-      ? [...own, ...bank].map((g) => ({ g, score: likeness(answer, g) })).sort((a, b) => b.score - a.score).map(({ g }) => g)
-      : [...shuffle(own), ...shuffle(bank)];
-    for (const g of candidates) {
-      const plain = plainName(g.name);
-      // В обычной игре «Portal» рядом с «Portal 2» был бы подвохом, хард на то и хард.
-      const clash = taken.some((t) => t === plain || (!this.settings.hard && (t.includes(plain) || plain.includes(t))));
-      if (g.id === answer.id || clash) continue;
-      taken.push(plain);
-      picked.push(g);
-      if (picked.length === (this.settings.hard ? RIVALS : 3)) break;
-    }
-    return shuffle(picked).slice(0, 3);
-  }
-
-  pictureRound(game, bank) {
-    const wrong = this.rivals(game, bank);
-    if (wrong.length < 3) return null;
-    const options = shuffle([game, ...wrong]);
+  pictureRound(game) {
     const image = this.settings.mode === 'pixels' ? game.cover : game.shots[randomInt(game.shots.length)];
-    return this.makeRound(game, options.map((g) => ({ title: g.name })), [options.indexOf(game)], image);
+    return this.makeRound(game, image);
   }
 
   hoursRound(game) {
@@ -306,10 +290,11 @@ export class Room {
     const most = Math.max(...minutes.values());
     const options = this.contenders.map((p) => ({ title: p.name, player: p.publicId }));
     const correct = this.contenders.flatMap((p, i) => (minutes.get(p.id) === most ? [i] : []));
-    return this.makeRound(game, options, correct, game.cover, this.contenders.map((p) => minutes.get(p.id) ?? null));
+    return this.makeRound(game, game.cover, { options, correct, minutes: this.contenders.map((p) => minutes.get(p.id) ?? null) });
   }
 
-  makeRound(game, options, correct, image, minutes = null) {
+  /** options, correct и minutes есть только в «Кто наиграл больше»: в остальных режимах название вводят. */
+  makeRound(game, image, { options = null, correct = null, minutes = null } = {}) {
     const owners = [...game.owners].sort((a, b) => b.minutes - a.minutes).map((o) => ({ name: this.players.get(o.id)?.name, minutes: o.minutes }));
     return {
       answer: { id: game.id, title: game.name, cover: game.cover, url: game.url ?? null },
@@ -361,13 +346,18 @@ export class Room {
     this.broadcast();
   }
 
-  answer(p, { n, choice }) {
+  /** Ответ: номер игрока в «Кто наиграл больше» или введённое название. */
+  answer(p, { n, choice, text }) {
     if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id)) return;
-    if (!Number.isInteger(choice) || choice < 0 || choice >= this.round.options.length) return;
+    const { options, correct, answer } = this.round;
+    if (options ? !Number.isInteger(choice) || choice < 0 || choice >= options.length : typeof text !== 'string' || !text.trim()) return;
     const total = this.settings.seconds * 1000;
     const ms = Math.min(total, Date.now() - this.startedAt);
-    const right = this.round.correct.includes(choice);
-    this.round.answers.set(p.id, { choice, right, ms, points: right ? Math.round(MAX_POINTS * (1 - ms / total)) : 0 });
+    const said = options ? choice : text.trim().slice(0, 150);
+    const right = options ? correct.includes(choice) : isRight(said, answer.title, { strict: !this.settings.hard, names: this.names });
+    const free = options ? 0 : TYPING_MS;
+    const spent = Math.max(0, ms - free) / (total - free);
+    this.round.answers.set(p.id, { said, right, ms, points: right ? Math.round(MAX_POINTS * (1 - spent)) : 0 });
     this.broadcast();
     this.checkAnswers();
   }
@@ -446,6 +436,7 @@ export class Room {
         multiplier: open ? q.multiplier : null,
         next: multiplier(q.stats.streak + 1), // множитель следующего верного ответа
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
+        said: open && !hours ? (r.answers.get(q.id)?.said ?? null) : null,
         stats: {
           right: q.stats.right,
           total: q.stats.marks.length,
@@ -462,13 +453,14 @@ export class Room {
         // В «Кто наиграл больше» угадывают игрока, поэтому сама игра видна сразу.
         about: hours && this.phase !== 'loading' ? r.answer : null,
         options: this.phase === 'loading' ? null : r.options,
-        mine: r.answers.get(p.id)?.choice ?? null,
+        mine: r.answers.get(p.id)?.said ?? null,
+        right: open ? (r.answers.get(p.id)?.right ?? false) : null,
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,
         answer: open ? r.answer : null,
         minutes: open ? r.minutes : null,
         owners: open && !hours ? r.owners : null,
-        picks: open ? r.options.map((_, i) => [...r.answers].filter(([, a]) => a.choice === i).map(([id]) => this.players.get(id)?.publicId)) : null,
+        picks: open && r.options ? r.options.map((_, i) => [...r.answers].filter(([, a]) => a.said === i).map(([id]) => this.players.get(id)?.publicId)) : null,
       },
       history: this.phase === 'final' ? this.history : null,
     };
@@ -479,10 +471,13 @@ export class Room {
   }
 }
 
-/** Похожесть по меткам Steam: метки идут от главных к второстепенным, поэтому первые весят больше. */
-export function likeness(a, b) {
-  return a.tags.reduce((sum, tag, i) => {
-    const j = b.tags.indexOf(tag);
-    return j < 0 ? sum : sum + 1 / (1 + i) + 1 / (1 + j);
-  }, 0);
+/** Названия для подсказок: без переизданий и по алфавиту, чтобы порядок не выдавал ответы. */
+function nameList(games) {
+  const names = new Map();
+  for (const { name } of games) {
+    if (names.size >= MAX_NAMES) break;
+    const key = canon(name);
+    if (!names.has(key)) names.set(key, name.replace(/[™®©]/g, '').trim());
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
 }

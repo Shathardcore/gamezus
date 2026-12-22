@@ -69,7 +69,9 @@ function accept(room, conn, hostId) {
   });
 }
 
-/** Создаёт комнату. on: {state, error}. Возвращает {send, close}. */
+const hear = (on) => (msg) => (msg.type === 'names' ? on.names(msg.names) : on.state(msg));
+
+/** Создаёт комнату. on: {state, names, error}. Возвращает {send, close}. */
 export function host({ id, name }, on) {
   let peer;
   let relay;
@@ -83,7 +85,7 @@ export function host({ id, name }, on) {
       if (room || closed) return;
       clearTimeout(timer);
       room = new Room(code, details);
-      room.join({ id, name, send: on.state });
+      room.join({ id, name, send: hear(on) });
     };
     const connection = (conn) => room && accept(room, conn, id);
     const noPeer = () => {
@@ -128,11 +130,11 @@ export function host({ id, name }, on) {
 /** Игра одному: та же комната, но без сети и приглашений. */
 export function solo({ id, name }, on) {
   const room = new Room('', details, { solo: true });
-  room.join({ id, name, send: on.state });
+  room.join({ id, name, send: hear(on) });
   return { send: (msg) => room.handle(id, msg), close: () => room.close() };
 }
 
-/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, lost, error}. */
+/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, names, lost, error}. */
 export function guest({ id, name, code }, on) {
   let conn = null; // выигравшее соединение
   let closed = false;
@@ -195,6 +197,7 @@ export function guest({ id, name, code }, on) {
         else if (msg.type === 'error') finish(t(msg.key === 'oldVersion' ? 'oldVersion' : 'roomFull'));
         else if (msg.type === 'replaced') finish(t('otherTab'));
         else if (msg.type === 'state' && !greeted) finish(t('oldVersion')); // у ведущего открыта старая страница
+        else if (msg.type === 'names') on.names(msg.names);
         else if (msg.type === 'state') {
           clearTimeout(timer);
           const again = attempt > 0 || !joined;

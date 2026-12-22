@@ -1,4 +1,5 @@
 import { MODES, ROUNDS, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
+import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo } from './net.js';
@@ -66,6 +67,7 @@ initFeel(() => !isMuted());
 
 let link = null; // {send, close}
 let state = null;
+let hints = []; // названия для подсказок, приходят от ведущего в начале игры
 let library = store.get('library'); // {id, name, avatar, games} или null: играет без Steam
 
 const mySprite = () => store.get('sprite') ?? 0;
@@ -94,6 +96,7 @@ function enter(connect, name, code = '') {
         if (fresh && connect !== guest && !library) send({ type: 'settings', source: 'hits' });
       });
     },
+    names: (names) => (hints = makeIndex(names)),
     lost: () => toast(t('reconnecting')),
     error: leave,
   });
@@ -398,9 +401,9 @@ function lobby(fresh) {
     seats > 0 ? el('li.empty', t('seats', { n: seats })) : '');
 }
 
-// Рекорды одиночной игры свои для каждого набора настроек.
+// Рекорды одиночной игры (records2: с вводом названий) свои для каждого набора настроек.
 const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', state.settings.rounds, state.settings.seconds].join(':');
-const record = (mode) => store.get('records')?.[recordKey(mode)] ?? 0;
+const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 
 function nameLines(p, ...details) {
   const about = [p.id === state.me && t('you'), ...details].filter(Boolean).join(', ');
@@ -415,6 +418,19 @@ function avatar(p) {
   else letter();
   return face;
 }
+
+// На телефоне клавиатура закрывает пол-экрана: пока открыт ввод, шапка прячется, а кадр ужимается под видимую часть.
+const fitKeyboard = () => document.documentElement.style.setProperty('--seen', `${Math.round(visualViewport.height)}px`);
+if (globalThis.visualViewport) {
+  visualViewport.addEventListener('resize', fitKeyboard);
+  fitKeyboard();
+}
+app.addEventListener('focusin', (e) => {
+  if (!e.target.closest('.guess') || !matchMedia('(pointer: coarse)').matches) return;
+  app.classList.add('typing');
+  scrollTo(0, 0);
+});
+app.addEventListener('focusout', () => app.classList.remove('typing'));
 
 // ---------- картинка раунда ----------
 
@@ -494,7 +510,7 @@ function loading(fresh) {
 function verdict(r) {
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
   if (r.mine === null) return t('timeUp');
-  if (!r.correct.includes(r.mine)) return t('miss');
+  if (!r.right) return t('miss');
   return multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`;
 }
 
@@ -510,6 +526,55 @@ function answerButton(o, i) {
     el('span.text', el('b', o.title), el('small', { 'data-hours': '' })),
     el('span.picks'));
 }
+
+/** Строка ввода. С подсказками ответом становится выбранная подсказка, в харде сам введённый текст. */
+function guessBox() {
+  const hard = isHard();
+  const label = t(hard ? 'typeFull' : 'typeName');
+  const list = el('ul.hints', { id: 'hints', role: 'listbox', 'aria-label': t('hints'), hidden: true });
+  const none = el('p.nohints', { role: 'status' });
+  const input = el('input', { type: 'text', placeholder: label, 'aria-label': label, maxlength: 100, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'send',
+    ...(!hard && { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': 'hints', 'aria-expanded': 'false' }) });
+  let active = 0;
+  const answer = (text) => {
+    input.blur();
+    send({ type: 'answer', n: state.n, text });
+  };
+  const mark = (i) => {
+    active = i;
+    [...list.children].forEach((item, j) => item.setAttribute('aria-selected', String(i === j)));
+    if (list.children[i]) input.setAttribute('aria-activedescendant', list.children[i].id);
+    else input.removeAttribute('aria-activedescendant');
+  };
+  const update = () => {
+    const found = suggest(hints, input.value);
+    list.replaceChildren(...found.map((name, i) => el('li', { id: `hint${i}`, role: 'option', onclick: () => answer(name), onpointermove: () => i !== active && mark(i) }, name)));
+    list.hidden = !found.length;
+    none.textContent = !found.length && input.value.trim().length > 2 ? t('noHints') : '';
+    input.setAttribute('aria-expanded', String(!list.hidden));
+    mark(0);
+  };
+  if (!hard) {
+    input.addEventListener('input', update);
+    input.addEventListener('keydown', (e) => {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!step || !list.children.length) return;
+      e.preventDefault();
+      mark((active + step + list.children.length) % list.children.length);
+    });
+  }
+  list.addEventListener('pointerdown', (e) => e.preventDefault()); // клавиатура телефона не прячется раньше нажатия
+  return el('form.guess', { onsubmit: (e) => {
+    e.preventDefault();
+    const text = hard ? input.value.trim() : list.children[active]?.textContent;
+    if (text) answer(text);
+    else toast(t(hard ? 'typeFull' : 'pickHint'));
+  } }, el('div.row', input, hard && el('button.btn', { type: 'submit' }, t('sendAnswer'))), !hard && list, !hard && none);
+}
+
+/** Что ввёл каждый игрок, после раунда. */
+const saidList = () => el('ul.said', state.players.filter((p) => p.said !== null).map((p) =>
+  el(`li.answer.${p.stats.marks.at(-1)}`, avatar(p), el('span.text', el('b', p.said), el('small', p.name)))));
 
 const nextRound = () => send({ type: 'next', n: state.n });
 
@@ -532,10 +597,15 @@ function round(fresh) {
         el('div.caption', { 'aria-live': 'polite' },
           playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), game && el('p', game.title)]
             : [el('p.big', verdict(r)), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
-        el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
+          : playing ? el('div.reply') : saidList(),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t(state.n < state.settings.rounds ? 'next' : 'toResults'))),
       el('aside.side', { 'data-board': '' })));
     if (playing) {
+      if (!r.options && r.mine === null) {
+        app.querySelector('.reply').append(guessBox());
+        if (matchMedia('(pointer: fine)').matches) app.querySelector('.guess input').focus({ preventScroll: true });
+      }
       const end = performance.now() + r.leftMs;
       const update = () => {
         const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
@@ -546,12 +616,13 @@ function round(fresh) {
       update();
       ticker = setInterval(update, 100);
     } else {
-      const right = r.mine !== null && r.correct.includes(r.mine);
+      const { right } = r;
       sounds[right ? 'right' : 'wrong']();
       buzz(right ? [14, 40, 22] : 30);
     }
   }
-  app.querySelectorAll('.answer').forEach((b, i) => {
+  if (playing && !r.options && r.mine !== null) app.querySelector('.reply').replaceChildren(el('p.sent', t('yourAnswer', { text: r.mine })));
+  if (r.options) app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
     b.disabled = !playing || r.mine !== null;
     b.classList.toggle('mine', r.mine === i);
@@ -623,7 +694,7 @@ function final(fresh) {
   if (state.solo) {
     const [{ score, stats }] = state.players;
     const best = record(state.settings.mode);
-    if (score > best) store.set('records', { ...store.get('records'), [recordKey(state.settings.mode)]: score });
+    if (score > best) store.set('records2', { ...store.get('records2'), [recordKey(state.settings.mode)]: score });
     const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
       : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
     const fact = (name, value) => el('div', el('dt', name), el('dd', value));
@@ -649,7 +720,7 @@ const playedList = () => el('section.played', el('h2', t('played')), el('ol', st
 addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog')) return;
   if (e.key === 'Enter' && state?.solo && state.phase === 'reveal' && !e.target.closest?.('button, a')) nextRound();
-  if (state?.phase === 'play' && /^[1-8]$/.test(e.key)) app.querySelectorAll('.answer')[Number(e.key) - 1]?.click();
+  if (state?.phase === 'play' && state.round.options && /^[1-8]$/.test(e.key)) app.querySelectorAll('.answer')[Number(e.key) - 1]?.click();
 });
 
 function boot() {

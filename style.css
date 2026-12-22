@@ -26,7 +26,7 @@
   color-scheme: dark;
 }
 /* Углы срезаны на одну точку: четыре тени без размытия вместо рамки. */
-.btn, input, .seg, .mode, .answer, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .hard i, .burst {
+.btn, input, .seg, .mode, .answer, .hints li, .sent, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .hard i, .burst {
   --edge: var(--deep);
   box-shadow: 0 calc(var(--dot) * -1) var(--edge), 0 var(--dot) var(--edge), calc(var(--dot) * -1) 0 var(--edge), var(--dot) 0 var(--edge);
 }
@@ -172,6 +172,20 @@ dialog::backdrop { background: #151927b8; }
 .answer.right { background: var(--green); --edge: var(--green-lit); color: #fff; }
 .answer.wrong { background: var(--rose); --edge: var(--rose-lit); color: #fff; }
 .answer.faded { background: var(--panel); color: var(--soft); }
+.guess { display: grid; gap: 14px; }
+.guess .row { flex-wrap: nowrap; }
+.guess .btn { flex: none; }
+.guess input { min-height: 54px; font-size: 1.15rem; background: var(--deep); --edge: var(--sand); }
+.guess input:focus-visible { outline: none; }
+.hints { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.hints li { display: flex; align-items: center; min-height: 44px; padding: 6px 14px; background: var(--raised); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.hints [aria-selected=true] { background: var(--lifted); --edge: var(--sand); }
+.nohints { color: var(--soft); }
+.nohints:empty { display: none; }
+.sent { padding: 14px; background: var(--panel); font-weight: 600; overflow-wrap: anywhere; }
+.said { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.said .answer { min-height: 54px; }
+.said .answer > .ava { width: 54px; height: 54px; }
 .picks { display: flex; flex-wrap: wrap; justify-content: end; gap: 3px; max-width: 120px; }
 .picks .ava { width: 26px; height: 26px; font-size: .7rem; }
 .side { min-width: 0; }
@@ -248,6 +262,8 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .burst { min-width: 52px; height: 44px; top: 9px; right: 9px; }
   .burst b { font-size: 1.05rem; }
   .answers { gap: 11px; }
+  .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .guess { gap: 10px; }
   .answers:not(.many) { grid-template-columns: minmax(0, 1fr); }
   .answer { min-height: 50px; }
   .answer .key { width: 42px; }
@@ -259,6 +275,9 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .board .who small { white-space: nowrap; }
   .played ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 }
+.typing { padding-top: 6px; }
+.typing .bar, .typing .caption { display: none; }
+.typing .frame { max-height: calc(var(--seen) * .4); }
 /* Телефон на боку: кадр слева, ответы справа */
 @media (max-height: 500px) and (orientation: landscape) {
   .bar { min-height: 44px; }
@@ -266,7 +285,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .stage { grid-template-columns: minmax(0, 1fr); }
   .main { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 10px 20px; }
   .photo { grid-row: 1 / 4; margin: 0; }
-  .answers { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .answers, .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .answer { min-height: 46px; }
 }
 @media (prefers-reduced-motion: reduce) {

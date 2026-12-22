@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MODES, Room, likeness, plainName, sanitizeAvatar, sanitizeGames } from '../js/game.js';
+import { MODES, Room, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
+import { isRight, makeIndex, plainName, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
 import { toDetails } from '../worker/steam.js';
@@ -19,6 +20,10 @@ async function setup(t, options = {}, source = details) {
     const c = { all: [], waiters: new Set() };
     const send = (m) => {
       const copy = structuredClone(m); // как при настоящей передаче
+      if (copy.type === 'names') {
+        c.names = copy.names;
+        return;
+      }
       setImmediate(() => {
         c.last = copy;
         c.all.push(copy);
@@ -45,7 +50,7 @@ async function setup(t, options = {}, source = details) {
   };
   return { client, room };
 }
-const answerWith = (choice) => (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice });
+const answerWith = (choice) => (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice, text: c.names?.[choice] });
 
 for (const mode of MODES) for (const hard of [false, true]) {
   test(`игра целиком: ${mode}${hard ? ', хард' : ''}`, async (t) => {
@@ -63,14 +68,14 @@ for (const mode of MODES) for (const hard of [false, true]) {
     for (const m of a.all.filter((s) => s.phase === 'play')) {
       assert.equal(m.round.correct, null);
       assert.equal(m.round.answer, null);
-      assert.equal(m.round.options.length, mode === 'hours' ? 3 : 4);
-      assert.equal(new Set(m.round.options.map((o) => o.title)).size, m.round.options.length);
+      assert.equal(m.round.options?.length ?? 0, mode === 'hours' ? 3 : 0);
+      assert.ok(m.players.every((p) => p.said === null)); // чужие ответы видны только после раунда
     }
     for (const m of a.all.filter((s) => s.phase === 'reveal')) {
       if (mode === 'hours') {
         const best = Math.max(...m.round.minutes);
         assert.deepEqual(m.round.correct, m.round.minutes.flatMap((x, i) => (x === best ? [i] : [])));
-      } else assert.equal(m.round.options[m.round.correct[0]].title, m.round.answer.title);
+      } else assert.ok(a.names.includes(m.round.answer.title));
     }
   });
 }
@@ -138,7 +143,7 @@ test('Steam не отвечает: игра возвращается в комн
 
 test('серия умножает очки до ×2, ошибка обнуляет серию', async (t) => {
   const { client, room } = await setup(t, { solo: true });
-  const a = client('anna', (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice: m.n === 5 ? (room.round.correct[0] + 1) % 4 : room.round.correct[0] }));
+  const a = client('anna', (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, text: m.n === 5 ? 'Tetris' : room.round.answer.title }));
   a.send({ type: 'settings', source: 'hits', rounds: 5 });
   a.send({ type: 'start' });
   const end = await a.until((m) => m.phase === 'final');
@@ -148,14 +153,33 @@ test('серия умножает очки до ×2, ошибка обнуляе
   assert.equal(end.players[0].stats.best, 4);
 });
 
-test('хард берёт похожие игры', async (t) => {
-  const room = new Room('X', details);
-  t.after(() => room.close());
-  room.spare = new Map();
-  room.settings.hard = true;
-  const pool = [...Array(9)].map((_, i) => describe(i + 1, `Shooter ${i}`, [1, 2, 3])).concat([...Array(30)].map((_, i) => describe(i + 50, `Farm ${i}`, [8, 9])));
-  assert.ok(room.rivals(pool[0], pool).every((g) => g.name.startsWith('Shooter')));
-  assert.ok(likeness(pool[0], pool[1]) > likeness(pool[0], pool[10]));
+test('вошедший посреди игры получает подсказки', async (t) => {
+  const { client } = await setup(t, { revealMs: 2000 });
+  const a = client('anna');
+  a.send({ type: 'settings', source: 'hits' });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  const b = client('boris');
+  await b.until((m) => m.phase === 'play');
+  assert.deepEqual(b.names, a.names);
+  assert.equal(a.names.length, hits.length);
+});
+
+const NAMES = ['Counter-Strike 2', 'Dota 2', 'Fallout 4', 'Fallout: New Vegas', 'Grand Theft Auto IV', 'Grand Theft Auto V', 'Half-Life', 'Half-Life 2', 'Portal', 'Portal 2', 'Pokémon Red', "Assassin's Creed II", 'The Elder Scrolls V: Skyrim', 'The Witcher 3: Wild Hunt', 'The Witcher 2: Assassins of Kings', 'Vampire Survivors'];
+test('подсказки: начало, слова, сокращения, раскладка, опечатки', () => {
+  const index = makeIndex(NAMES);
+  const first = (text) => suggest(index, text)[0];
+  for (const [text, name] of [['port', 'Portal'], ['portal 2', 'Portal 2'], ['gta 5', 'Grand Theft Auto V'], ['gta v', 'Grand Theft Auto V'], ['skyr', 'The Elder Scrolls V: Skyrim'], ['wild', 'The Witcher 3: Wild Hunt'], ['the wit', 'The Witcher 3: Wild Hunt'],
+    ['v', undefined], ['va', 'Vampire Survivors'], ['halflife2', 'Half-Life 2'], ['зщкефд', 'Portal'], ['assasins', "Assassin's Creed II"], ['pokemon', 'Pokémon Red'], ['cs', 'Counter-Strike 2'], ['zzzz', undefined], ['', undefined]]) assert.equal(first(text), name, text);
+  assert.ok(suggest(index, 'a').length <= 6);
+});
+
+test('проверка ответа: из подсказок точно, в харде с опечатками, но не соседняя часть', () => {
+  const hard = (text, name) => isRight(text, name, { strict: false, names: NAMES });
+  assert.ok(isRight('Half-Life 2', 'Half-Life 2'));
+  assert.ok(!isRight('half lfe 2', 'Half-Life 2'));
+  for (const [text, name] of [['half lfe 2', 'Half-Life 2'], ['witcher 3', 'The Witcher 3: Wild Hunt'], ['skyrim', 'The Elder Scrolls V: Skyrim'], ['gta 5', 'Grand Theft Auto V'], ['assasins creed 2', "Assassin's Creed II"], ['new vegas', 'Fallout: New Vegas'], ['зщкефд 2', 'Portal 2']]) assert.ok(hard(text, name), text);
+  for (const [text, name] of [['portal', 'Portal 2'], ['portal 2', 'Portal'], ['witcher', 'The Witcher 3: Wild Hunt'], ['witcher 2', 'The Witcher 3: Wild Hunt'], ['fallout', 'Fallout: New Vegas'], ['gta 4', 'Grand Theft Auto V'], ['gta', 'Grand Theft Auto V'], ['dota', 'Dota 2'], ['', 'Portal'], ['!!', 'Portal']]) assert.ok(!hard(text, name), `${text} ≠ ${name}`);
 });
 
 test('переиздания считаются одной игрой', () => {
