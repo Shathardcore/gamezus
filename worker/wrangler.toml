@@ -4,3 +4,7 @@ compatibility_date = "2026-12-01"
 
 [vars]
 ORIGINS = "https://shathardcore.github.io"
+
+# Адреса запросов содержат профили игроков, поэтому журнал выключен.
+[observability]
+enabled = false
