@@ -82,8 +82,14 @@ function backdrop(w, h) {
   return canvas;
 }
 
-/** Живая картина в box. Возвращает узел холста: пока его нет на странице, он не перерисовывается. */
-export function createScene() {
+const SECRET_CLICKS = 5;
+const SECRET_PAUSE_MS = 2000; // после такой паузы счёт начинается заново
+
+/**
+ * Живая картина. Возвращает узел холста: пока его нет на странице, он не перерисовывается.
+ * Пасхалка: щелчок по телевизору переключает канал, пятый подряд зовёт onSecret.
+ */
+export function createScene(onSecret) {
   const canvas = document.createElement('canvas');
   const pen = canvas.getContext('2d');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -91,6 +97,15 @@ export function createScene() {
   let still = null;
   let center = 0;
   let tick = 0;
+  let channel = 0;
+  let snow = false;
+  let clicks = 0;
+  let clickedAt = 0;
+
+  function tvPlace() {
+    const floor = Math.round(canvas.height * 0.84) + 6;
+    return { left: center - 8, top: floor - TV.length, floor };
+  }
 
   function draw() {
     if (!still) return;
@@ -102,20 +117,22 @@ export function createScene() {
       pen.fillStyle = bright ? '#e9e2d0' : '#8a8fae';
       pen.fillRect(Math.floor(chance(i) * w), Math.floor(chance(i + 0.4) * h * 0.4), 1, 1);
     }
-    const floor = Math.round(h * 0.84) + 6;
-    const left = center - 8;
-    const top = floor - TV.length;
+    const { left, top, floor } = tvPlace();
     pen.fillStyle = '#5d7a68'; // свет экрана на траве
     pen.fillRect(left - 5, floor, 26, 1);
     pen.fillRect(left - 2, floor + 1, 20, 1);
     stamp(pen, { rows: TV, paint: TV_INK }, left, top);
-    const [sky, land, hero] = SHOWS[Math.floor(tick / 12) % SHOWS.length];
+    const [sky, land, hero] = SHOWS[(Math.floor(tick / 12) + channel) % SHOWS.length];
     pen.fillStyle = sky;
     pen.fillRect(left + 2, top + 5, 10, 6);
     pen.fillStyle = land;
     pen.fillRect(left + 2, top + 9, 10, 2);
     pen.fillStyle = hero;
     pen.fillRect(left + 3 + (tick % 12) % 8, top + (tick % 4 === 1 ? 6 : 7), 2, 2);
+    if (snow) for (let i = 0; i < 60; i++) {
+      pen.fillStyle = ['#1d2233', '#8a8fae', '#e9e2d0'][Math.floor(chance(i + clicks * 61) * 3)];
+      pen.fillRect(left + 2 + (i % 10), top + 5 + Math.floor(i / 10), 1, 1);
+    }
     crowd.forEach((index, i) => {
       const x = center + [-40, -24, 12, 28][i];
       const hop = tick % 9 === i * 2 ? 1 : 0;
@@ -138,6 +155,27 @@ export function createScene() {
     still = backdrop(w, h);
     draw();
   }).observe(canvas);
+  // Холст лежит под страницей, поэтому щелчок ловим на документе и сверяем с местом телевизора.
+  document.addEventListener('click', (e) => {
+    if (!still || !canvas.isConnected || e.target.closest('button, a, input, label, dialog, .sheet')) return;
+    const area = canvas.getBoundingClientRect();
+    const x = (e.clientX - area.left) * canvas.width / area.width;
+    const y = (e.clientY - area.top) * canvas.height / area.height;
+    const { left, top } = tvPlace();
+    if (x < left || x >= left + TV[0].length || y < top || y >= top + TV.length) return;
+    clicks = e.timeStamp - clickedAt > SECRET_PAUSE_MS ? 1 : clicks + 1;
+    clickedAt = e.timeStamp;
+    channel++;
+    snow = true;
+    draw();
+    setTimeout(() => {
+      snow = false;
+      draw();
+    }, 120);
+    if (clicks < SECRET_CLICKS) return;
+    clicks = 0;
+    onSecret();
+  });
   setInterval(() => {
     if (!canvas.isConnected || document.hidden || calm.matches) return;
     tick++;

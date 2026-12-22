@@ -184,7 +184,8 @@ function goHome() {
   box.showModal();
 }
 
-const backdrop = el('div.backdrop', { 'aria-hidden': 'true' }, createScene());
+const GUEZUS = 'https://shathardcore.github.io/music-quiz/'; // вторая игра: пять щелчков по телевизору
+const backdrop = el('div.backdrop', { 'aria-hidden': 'true' }, createScene(() => location.assign(GUEZUS)));
 
 function cover(...content) {
   clearInterval(ticker);
