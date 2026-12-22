@@ -21,7 +21,7 @@ async function ask(path, params) {
 
 export const connected = () => Boolean(globalThis.API_URL ?? API);
 
-/** {id, name, avatar, games: [[appid, название, минуты]]} */
+/** {id, name, avatar, games: [[appid, название, минуты, 1 у семейных]]} */
 export const fetchLibrary = (user) => ask('library', { user });
 
 /** Вход через Steam (OpenID). Steam вернёт игрока на back и допишет номер его профиля. */

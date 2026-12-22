@@ -556,7 +556,7 @@ function losses() {
 // ---------- раунд ----------
 
 const seconds = (ms) => t('seconds', { n: number(ms / 1000, 1) });
-const hoursText = (minutes) => t('hoursOf', { n: number(minutes / 60, minutes < 600 ? 1 : 0) });
+const hoursText = (minutes) => minutes < 60 ? t('minutesOf', { n: minutes }) : t('hoursOf', { n: number(minutes / 60, minutes < 600 ? 1 : 0) });
 const times = (x) => `×${number(x, x % 1 ? 1 : 0)}`;
 const gameLink = (game) => el('a', { href: game.url?.startsWith('https://www.igdb.com/') ? game.url : `https://store.steampowered.com/app/${game.id}/`, target: '_blank', rel: 'noopener noreferrer' }, t(game.url ? 'openInIgdb' : 'openInSteam'));
 const markText = (mark) => t({ right: 'markRight', wrong: 'markWrong', none: 'markNone' }[mark]);

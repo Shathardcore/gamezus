@@ -30,16 +30,24 @@ async function steamId(user, key) {
   return steamid;
 }
 
+/**
+ * Своё и сыгранное из семейной библиотеки. Семейные игры Steam отдаёт не всегда, поэтому добираем из недавних (две недели).
+ * Неигранные семейные игры не берём: игрок о них может и не знать.
+ */
 async function library(user, key) {
   const id = await steamId(user.trim(), key);
-  const [{ players }, owned] = await Promise.all([
+  const [{ players }, owned, recent] = await Promise.all([
     steam('ISteamUser/GetPlayerSummaries/v2', { steamids: id }, key),
-    steam('IPlayerService/GetOwnedGames/v1', { steamid: id, include_appinfo: 'true', include_played_free_games: 'true' }, key),
+    steam('IPlayerService/GetOwnedGames/v1', { steamid: id, include_appinfo: 'true', include_played_free_games: 'true', include_family_licenses: 'true' }, key),
+    steam('IPlayerService/GetRecentlyPlayedGames/v1', { steamid: id }, key).catch(() => ({})),
   ]);
   if (!players?.length) throw new Refusal('noProfile', 404);
   if (!owned.games?.length) throw new Refusal(owned.game_count === 0 ? 'noGames' : 'private', 403); // закрытый профиль приходит пустым ответом
-  const games = owned.games.sort((a, b) => b.playtime_forever - a.playtime_forever).slice(0, MAX_GAMES);
-  return { id, name: players[0].personaname, avatar: players[0].avatarmedium, games: games.map((g) => [g.appid, g.name, g.playtime_forever]) };
+  const listed = new Set(owned.games.map((g) => g.appid));
+  const borrowed = (recent.games ?? []).filter((g) => !listed.has(g.appid) && g.name).map((g) => ({ ...g, family_shared: true }));
+  const games = [...owned.games, ...borrowed].filter((g) => !g.family_shared || g.playtime_forever)
+    .sort((a, b) => b.playtime_forever - a.playtime_forever).slice(0, MAX_GAMES);
+  return { id, name: players[0].personaname, avatar: players[0].avatarmedium, games: games.map((g) => [g.appid, g.name, g.playtime_forever, ...(g.family_shared ? [1] : [])]) }; // единица отмечает семейные
 }
 
 /** Номера игр через запятую. Отрицательные бывают только у игр из IGDB. */

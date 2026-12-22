@@ -136,6 +136,7 @@ const TEXT = {
   miss: ['Мимо', 'Повз', 'Missed'],
   timeUp: ['Время вышло', 'Час вийшов', 'Time is up'],
   inLibrary: ['В библиотеке: {names}', 'У бібліотеці: {names}', 'Owned by {names}'],
+  minutesOf: ['{n} мин', '{n} хв', '{n} min'],
   hoursOf: ['{n} ч', '{n} год', '{n} h'],
   notOwned: ['нет в библиотеке', 'немає в бібліотеці', 'not in library'],
   openInIgdb: ['Открыть в IGDB', 'Відкрити в IGDB', 'Open in IGDB'],

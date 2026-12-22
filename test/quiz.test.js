@@ -405,3 +405,18 @@ test('тексты есть на трёх языках с одинаковыми
   setLang('ru');
   assert.equal(tr('games', { n: 2 }), '2 игры');
 });
+
+test('посредник: сыгранное из семейной библиотеки считается, неигранное нет', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  const game = (appid, playtime_forever, extra) => ({ appid, name: `G${appid}`, playtime_forever, ...extra });
+  let recent = { games: [game(1, 60), game(4, 30), { appid: 5, playtime_forever: 9 }] };
+  globalThis.fetch = async (url) => {
+    if (url.includes('GetRecentlyPlayed') && !recent) return new Response('', { status: 500 });
+    return Response.json({ response: url.includes('PlayerSummaries') ? { players: [{ personaname: 'G', avatarmedium: 'a' }] } : url.includes('GetRecentlyPlayed') ? recent : { game_count: 3, games: [game(1, 60), game(2, 90, { family_shared: true }), game(3, 0, { family_shared: true })] } });
+  };
+  const get = async () => (await (await worker.fetch(new Request('https://w.example/library?user=76561197960287930', { headers: { Origin: 'https://a.example' } }), { STEAM_KEY: 'S', ORIGINS: 'https://a.example' })).json()).games;
+  assert.deepEqual(await get(), [[2, 'G2', 90, 1], [1, 'G1', 60], [4, 'G4', 30, 1]]);
+  recent = null; // без недавних игр библиотека всё равно приходит
+  assert.deepEqual(await get(), [[2, 'G2', 90, 1], [1, 'G1', 60]]);
+});
