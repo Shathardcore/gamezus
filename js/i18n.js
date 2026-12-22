@@ -59,6 +59,7 @@ const TEXT = {
   quit: ['Выйти на главную?', 'Вийти на головну?', 'Leave for the home page?'],
   quitHost: ['Комната живёт в этой вкладке, поэтому закроется для всех.', 'Кімната живе в цій вкладці, тому закриється для всіх.', 'The room lives in this tab, so it will close for everyone.'],
   quitSolo: ['Очки этой партии не сохранятся.', 'Очки цієї партії не збережуться.', 'Your points in this game will be lost.'],
+  quitEndless: ['Партия закончится, очки пойдут в рекорд.', 'Партія закінчиться, очки підуть у рекорд.', 'The game will end, and your points will count towards the record.'],
   quitGuest: ['Вернуться можно по коду {code}.', 'Повернутися можна за кодом {code}.', 'You can come back with code {code}.'],
   stay: ['Остаться', 'Залишитися', 'Stay'],
   toHome: ['На главную', 'На головну', 'Home'],

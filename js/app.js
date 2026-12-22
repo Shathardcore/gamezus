@@ -108,6 +108,7 @@ function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 
 function leave(text) {
+  keepEndless();
   document.querySelector('dialog')?.close();
   if (state?.isHost) setHash(''); // комната ведущего закрывается вместе с ним
   link?.close();
@@ -119,7 +120,10 @@ function leave(text) {
   if (text) toast(text);
 }
 
-addEventListener('pagehide', () => link?.close());
+addEventListener('pagehide', () => {
+  keepEndless();
+  link?.close();
+});
 addEventListener('pageshow', (e) => e.persisted && location.reload());
 addEventListener('beforeunload', (e) => {
   // Игра живёт во вкладке ведущего: если он её закроет, она закончится для всех.
@@ -176,7 +180,7 @@ function goHome() {
   }
   const box = el('dialog', { 'aria-labelledby': 'quit', onclose: () => box.remove() },
     el('p.big', { id: 'quit' }, t('quit')),
-    el('p', t(crowd ? 'quitHost' : state.solo ? 'quitSolo' : 'quitGuest', { code: state.code })),
+    el('p', t(crowd ? 'quitHost' : state.solo ? (isEndless() ? 'quitEndless' : 'quitSolo') : 'quitGuest', { code: state.code })),
     el('div.row',
       el('button.btn', { type: 'button', onclick: () => box.close() }, t('stay')),
       el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome'))));
@@ -422,6 +426,15 @@ function lobby(fresh) {
 // Рекорды одиночной игры (records2: с вводом названий) свои для каждого набора настроек.
 const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds].join(':');
 const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
+function saveRecord() {
+  const { mode } = state.settings;
+  const [{ score }] = state.players;
+  if (score > record(mode)) store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
+}
+/** Бесконечную игру можно бросить в любой момент: набранное идёт в рекорд. */
+function keepEndless() {
+  if (state?.solo && isEndless() && ['loading', 'play', 'reveal'].includes(state.phase)) saveRecord();
+}
 
 function nameLines(p, ...details) {
   const about = [p.id === state.me && t('you'), ...details].filter(Boolean).join(', ');
@@ -726,7 +739,10 @@ function scoreCard() {
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
       el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
-    el('button.link', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('endGame')));
+    el('button.link', { type: 'button', onclick: () => {
+      keepEndless();
+      send({ type: 'lobby' });
+    } }, t('endGame')));
 }
 
 function playerNote(p) {
@@ -770,7 +786,7 @@ function final(fresh) {
   if (state.solo) {
     const [{ score, stats }] = state.players;
     const best = record(state.settings.mode);
-    if (score > best) store.set('records2', { ...store.get('records2'), [recordKey(state.settings.mode)]: score });
+    saveRecord();
     const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
       : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
     const fact = (name, value) => el('div', el('dt', name), el('dd', value));
