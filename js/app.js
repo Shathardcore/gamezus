@@ -1,4 +1,4 @@
-import { HEARTS, MODES, ROUNDS, SOLO_MODES, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
+import { HEARTS, isRivalry, MODES, ROUNDS, SOLO_MODES, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
 import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
@@ -71,7 +71,7 @@ let library = store.get('library'); // {id, name, avatar, games} или null: и
 
 const mySprite = () => store.get('sprite') ?? 0;
 const send = (msg) => link?.send(msg);
-const introduce = () => send({ type: 'library', games: library?.games ?? [], avatar: library?.avatar ?? mySprite() });
+const introduce = () => send({ type: 'library', games: library?.games ?? [], avatar: library?.avatar ?? mySprite(), steam: library?.id ?? null });
 const invitedTo = () => location.hash.slice(1).toUpperCase();
 const setHash = (code) => history.replaceState(null, '', location.pathname + (code ? `#${code}` : ''));
 
@@ -333,7 +333,7 @@ function home() {
 // ---------- комната ----------
 
 const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '') + (isDuel() ? `, ${t('duel').toLowerCase()}` : '') + (isEndless() ? `, ${t('endless').toLowerCase()}` : '');
-const isHard = () => state.settings.hard && state.settings.mode !== 'hours';
+const isHard = () => state.settings.hard && !isRivalry(state.settings.mode);
 
 const isDuel = () => state.settings.duel;
 const isEndless = () => state.settings.endless; // только в игре одному
@@ -415,9 +415,9 @@ function lobby(fresh) {
   const $ = (s) => app.querySelector(s);
   $('[data-notice]').hidden = !state.notice;
   $('[data-notice]').textContent = state.notice ? t(state.notice.key, state.notice) : '';
-  const hoursMode = state.settings.mode === 'hours';
+  const rivalry = isRivalry(state.settings.mode);
   for (const b of app.querySelectorAll('[data-set]')) {
-    const only = b.dataset.set === 'source' && hoursMode; // часы есть только в библиотеках
+    const only = b.dataset.set === 'source' && rivalry; // сравнивать можно только игры из библиотек
     b.setAttribute('aria-pressed', String((only ? 'ours' : String(state.settings[b.dataset.set])) === b.dataset.value));
     b.disabled = !state.isHost || only;
   }
@@ -427,7 +427,7 @@ function lobby(fresh) {
   if ($('.duel')) $('.duel').disabled = !state.isHost;
   $('.endless')?.setAttribute('aria-checked', String(isEndless()));
   $('.hard').setAttribute('aria-checked', String(isHard()));
-  $('.hard').disabled = !state.isHost || hoursMode;
+  $('.hard').disabled = !state.isHost || rivalry;
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
@@ -505,7 +505,37 @@ function loadPicture(n, url) {
 }
 
 /** Рамка с кадром. Пока идёт раунд, «Зум» и «Проявка» показывают его постепенно. */
+const CLUE_TIMES = [0, 0.25, 0.5]; // доля раунда, когда открывается каждая из трёх ачивок
+
+/** Ачивки, которые открываются по очереди. */
+function clueBoard(r) {
+  const total = state.settings.seconds * 1000;
+  const end = performance.now() + r.leftMs;
+  const lang = Object.keys(LANGS).indexOf(getLang());
+  const rows = r.clues.map(([icon, texts]) => {
+    const [name, about] = texts[lang];
+    return {
+      open: el('div.clue', el('img', { src: icon, alt: '' }), el('p', el('b', name), el('span', about))),
+      closed: el('div.clue.closed', el('i', { 'aria-hidden': 'true' }, '?'), el('p')),
+    };
+  });
+  const box = el('div.frame.clues', rows.flatMap(({ open, closed }) => [open, closed]));
+  box.update = () => {
+    const passed = total - Math.max(0, end - performance.now());
+    const next = CLUE_TIMES.findIndex((at) => at * total > passed);
+    rows.forEach(({ open, closed }, i) => {
+      open.hidden = i === next || (next >= 0 && i > next);
+      closed.hidden = !open.hidden;
+      const wait = i === next ? t('nextClue', { n: Math.ceil((CLUE_TIMES[i] * total - passed) / 1000) }) : '';
+      if (closed.lastChild.textContent !== wait) closed.lastChild.textContent = wait;
+    });
+  };
+  box.update();
+  return box;
+}
+
 function frame(r, playing) {
+  if (r.kind === 'clues') return playing ? clueBoard(r) : el('div.frame', { role: 'img', 'aria-label': t('picture') }, el('img', { src: r.answer.cover, alt: '' }));
   loadPicture(state.n, r.image);
   const { image, failed } = picture;
   const box = el(`div.frame.${r.kind}`, { role: 'img', 'aria-label': t('picture') });
@@ -625,7 +655,7 @@ function answerButton(o, i) {
   const player = o.player && state.players.find((p) => p.id === o.player);
   return el('button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
     player ? avatar(player) : el('span.key', { 'aria-hidden': 'true' }, String(i + 1)),
-    el('span.text', el('b', o.title), el('small', { 'data-hours': '' })),
+    el('span.text', el('b', o.title), el('small.value')),
     el('span.picks'));
 }
 
@@ -729,7 +759,7 @@ function round(fresh) {
       el('div.main',
         el('div.photo', box, playing && burst, playing && fuse),
         el(playing ? 'div.caption' : 'div.outcome', { 'aria-live': 'polite' },
-          playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), !r.options && !amWatching() && el('p.tries', { 'data-tries': '' }), game && el('p', game.title)]
+          playing ? [el('p.big', t({ hours: 'whoPlayed', trophies: 'whoUnlocked' }[r.kind] ?? 'whatGame')), !r.options && !amWatching() && el('p.tries', { 'data-tries': '' }), game && el('p', game.title)]
             : [el('p.big', verdict(r)), isDraw() && el('p.draw', t('lastHearts')), gameCard(game, r.owners)]),
         r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
           : playing ? el('div.reply') : saidList(),
@@ -768,7 +798,7 @@ function round(fresh) {
     b.classList.toggle('right', right);
     b.classList.toggle('wrong', !playing && r.mine === i && !right);
     b.classList.toggle('faded', !playing && !right && r.mine !== i);
-    if (r.minutes) b.querySelector('[data-hours]').textContent = r.minutes[i] === null ? t('notOwned') : hoursText(r.minutes[i]);
+    if (r.values) b.querySelector('.value').textContent = r.values[i] === null ? t('notOwned') : r.kind === 'hours' ? hoursText(r.values[i]) : t('awardsOf', { n: r.values[i], total: r.total });
     const picks = (state.solo ? [] : r.picks?.[i] ?? []).map((id) => state.players.find((p) => p.id === id)).filter(Boolean);
     b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span', { role: 'img', 'aria-label': p.name, title: p.name }, avatar(p))));
   });

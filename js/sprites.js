@@ -79,6 +79,8 @@ const ICONS = {
   shot: ['kkkkkkkkkkkk', 'kssssssssssk', 'kssssssyyssk', 'kssssssyyssk', 'kssmssssssss', 'ksmmmssmsssk', 'kmmmmmmmmssk', 'kggmmmmmmmgk', 'kggggggggggk', 'kddggggdddgk', 'kkkkkkkkkkkk'].map((r) => r.slice(0, 11) + 'k'),
   zoom: ['...yyyy.....', '..ykkkky....', '.yksssgky...', '.ykssggky...', '.yksgggky...', '.ykggggky...', '..ykkkky....', '...yyyyrr...', '.......rrr..', '........rrr.', '.........rr.'],
   pixels: ['ssssrrrryyyy', 'ssssrrrryyyy', 'ssssrrrryyyy', 'ssssrrrryyyy', 'ggggmmmmssss', 'ggggmmmmssss', 'ggmmyyssrrgg', 'ggmmyyssrrgg', 'rrssggyymmss', 'rrssggyymmss', 'ygsmrygsmryg', 'smrygsmrygsm'],
+  clues: ['kkkkkkkkkkkk', 'kyyykssssssk', 'kyyykkkkkkkk', 'kyyykssssk..', 'kkkkkkkkkk..', '............', 'kkkkkkkkkkkk', 'krrrkssssssk', 'krrrkkkkkkkk', 'krrrkssssk..', 'kkkkkkkkkk..'],
+  trophies: ['..kkkkkkkk..', '.kkyyyyyykk.', 'k.kyyyyyyk.k', 'k.kyyyyyyk.k', '.kkyyyyyykk.', '...kyyyyk...', '....kyyk....', '.....kk.....', '.....kk.....', '....krrk....', '...krrrrk...', '...kkkkkk...'],
   hours: ['.yyyyyyyyyy.', '..kkkkkkkk..', '..kssssssk..', '..krrrrrrk..', '...krrrrk...', '....krrk....', '....kssk....', '...ksrssk...', '..kssrsssk..', '..krrrrrrk..', '..kkkkkkkk..', '.yyyyyyyyyy.'],
 };
 const HEART = ['.kk.kk.', 'krrkrrk', 'kwrrrrk', 'krrrrrk', '.krrrk.', '..krk..', '...k...'];

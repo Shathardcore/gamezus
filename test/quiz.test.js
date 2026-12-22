@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MODES, Room, sanitizeAvatar, sanitizeGames } from '../js/game.js';
+import { isRivalry, MODES, Room, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
-import { isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
+import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
 import { toDetails } from '../worker/steam.js';
@@ -10,7 +10,9 @@ import { toDetails } from '../worker/steam.js';
 const describe = (id, name = `Game ${id}`, tags = [id % 7, id % 3]) => ({ id, name, cover: `https://x/${id}/header.jpg`, shots: [`https://x/${id}/1.jpg`, `https://x/${id}/2.jpg`], tags });
 const hits = Array.from({ length: 60 }, (_, i) => describe(1000 + i, `Hit ${i}x`));
 const everywhere = Array.from({ length: 30 }, (_, i) => ({ ...describe(-1 - i, `Console ${i}x`), url: `https://www.igdb.com/games/${i}` }));
-const details = { hits: async () => hits, world: async () => everywhere, games: async (ids) => ids.filter((id) => id !== 13).map((id) => hits.find((h) => h.id === id) ?? describe(id)) };
+const details = { hits: async () => hits, world: async () => everywhere, games: async (ids) => ids.filter((id) => id !== 13).map((id) => hits.find((h) => h.id === id) ?? describe(id)),
+  awards: async (ids) => new Map(ids.filter((id) => id % 5).map((id) => [id, Array.from({ length: 5 }, (_, i) => [`https://x/${id}/${i}.jpg`, [['А', 'б'], ['А', 'б'], ['Award', i ? 'Do it' : `Finish Game ${id} and Hit`]]])])),
+  progress: async (steam, ids) => new Map(ids.filter((id) => id % 5).map((id) => [id, [(id * Number(steam.slice(-1))) % 7, 9]])) };
 const library = (from, n, minutes = 120) => Array.from({ length: n }, (_, i) => [from + i, `Game ${from + i}`, minutes]);
 
 async function setup(t, options = {}, source = details) {
@@ -56,9 +58,9 @@ for (const mode of MODES) for (const hard of [false, true]) {
   test(`игра целиком: ${mode}${hard ? ', хард' : ''}`, async (t) => {
     const { client } = await setup(t);
     const [a, b, c] = ['anna', 'boris', 'vera'].map((id, i) => client(id, answerWith(i)));
-    a.send({ type: 'library', games: library(1, 40, 600) });
-    b.send({ type: 'library', games: library(20, 40, 90) });
-    c.send({ type: 'library', games: library(30, 40, 30) });
+    a.send({ type: 'library', games: library(1, 40, 600), steam: '76561198000000001' });
+    b.send({ type: 'library', games: library(20, 40, 90), steam: '76561198000000002' });
+    c.send({ type: 'library', games: library(30, 40, 30), steam: '76561198000000003' });
     a.send({ type: 'settings', mode, hard, rounds: 5 });
     a.send({ type: 'start' });
     const end = await a.until((m) => m.phase === 'final');
@@ -68,13 +70,18 @@ for (const mode of MODES) for (const hard of [false, true]) {
     for (const m of a.all.filter((s) => s.phase === 'play')) {
       assert.equal(m.round.correct, null);
       assert.equal(m.round.answer, null);
-      assert.equal(m.round.options?.length ?? 0, mode === 'hours' ? 3 : 0);
+      assert.equal(m.round.options?.length ?? 0, isRivalry(mode) ? 3 : 0);
       assert.ok(m.players.every((p) => !p.said.length)); // чужие ответы видны только после раунда
     }
     for (const m of a.all.filter((s) => s.phase === 'reveal')) {
-      if (mode === 'hours') {
-        const best = Math.max(...m.round.minutes);
-        assert.deepEqual(m.round.correct, m.round.minutes.flatMap((x, i) => (x === best ? [i] : [])));
+      if (mode === 'clues') {
+        assert.equal(m.round.clues.length, 3);
+        assert.ok(!m.round.clues.flat(3).some((text) => text.startsWith('Finish'))); // название в тексте выдало бы ответ
+      }
+      if (mode === 'trophies') assert.ok(m.round.answer.id % 5 && Math.max(...m.round.values) > 0); // без ачивок не берём
+      if (isRivalry(mode)) {
+        const best = Math.max(...m.round.values);
+        assert.deepEqual(m.round.correct, m.round.values.flatMap((x, i) => (x === best ? [i] : [])));
       } else assert.ok(a.names.includes(m.round.answer.title));
     }
   });
@@ -419,4 +426,34 @@ test('посредник: сыгранное из семейной библио�
   assert.deepEqual(await get(), [[2, 'G2', 90, 1], [1, 'G1', 60], [4, 'G4', 30, 1]]);
   recent = null; // без недавних игр библиотека всё равно приходит
   assert.deepEqual(await get(), [[2, 'G2', 90, 1], [1, 'G1', 60]]);
+});
+
+test('«У кого больше ачивок»: закрытый профиль не сравниваем, номер профиля другим не виден', async (t) => {
+  const { client } = await setup(t);
+  const [a, b, c] = ['anna', 'boris', 'vera'].map((id) => client(id));
+  a.send({ type: 'library', games: library(1, 40), steam: '76561198000000001' });
+  b.send({ type: 'library', games: library(1, 40), steam: '76561198000000002' });
+  c.send({ type: 'library', games: library(1, 40), steam: 'https://evil.example' });
+  a.send({ type: 'settings', mode: 'trophies' });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'needAwards');
+  assert.ok(!JSON.stringify(b.all).includes('7656119'));
+});
+
+test('ачивка не выдаёт название', () => {
+  assert.ok(givesAway('Welcome to Portal', 'Portal 2'));
+  assert.ok(givesAway('Defeat the Witcher', 'The Witcher 3: Wild Hunt'));
+  assert.ok(!givesAway('Выжить в игре', 'Portal 2'));
+  assert.ok(!givesAway('Win a game online', 'Game of Life Online'));
+});
+
+test('посредник: ачивки игры и сколько открыл игрок', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  const award = (name, extra) => ({ internal_name: name, localized_name: name, localized_desc: 'd', icon: `${name}.jpg`, player_percent_unlocked: '5.0', ...extra });
+  globalThis.fetch = async (url) => Response.json({ response: url.includes('GetTop') ? { games: [{ appid: 620, total_achievements: 3, achievements: [{}, {}] }, { appid: 7 }] } : { achievements: [award('A', url.includes('ukrainian') ? { localized_name: 'У' } : {}), award('B', { hidden: true }), award('C', { localized_desc: '' })] } });
+  const get = async (path) => (await worker.fetch(new Request(`https://w.example${path}`, { headers: { Origin: 'https://a.example' } }), { STEAM_KEY: 'S', ORIGINS: 'https://a.example' })).json();
+  assert.deepEqual(await get('/awards?ids=620'), [[620, [['https://shared.akamai.steamstatic.com/community_assets/images/apps/620/A.jpg', [['A', 'd'], ['У', 'd'], ['A', 'd']]]]]]);
+  assert.deepEqual(await get('/progress?user=76561198000000001&ids=620,7'), [[620, 2, 3]]);
+  assert.equal((await get('/progress?user=gabe&ids=620')).error, 'badRequest');
 });

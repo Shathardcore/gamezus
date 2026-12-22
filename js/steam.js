@@ -56,7 +56,9 @@ export function loadHits() {
   return hits;
 }
 
+const AWARDS_BATCH = 12;
 const known = new Map();
+const clues = new Map();
 let world;
 /** Известные игры всех платформ из IGDB. Хватит и части страниц, если какая-то не загрузилась. */
 function loadWorld() {
@@ -83,6 +85,23 @@ export const details = {
       for (const g of found) known.set(g.id, g);
     }));
     return ids.map((id) => known.get(id)).filter(Boolean);
+  },
+  /** Описания ачивок: номер → [[значок, [[название, описание] на каждом языке]]]. Чего не дали, того нет. */
+  async awards(ids) {
+    const missing = ids.filter((id) => !clues.has(id));
+    const batches = [];
+    for (let i = 0; i < missing.length; i += AWARDS_BATCH) batches.push(missing.slice(i, i + AWARDS_BATCH));
+    await Promise.all(batches.map(async (batch) => {
+      for (const [id, list] of await ask('awards', { ids: batch.join(',') }).catch(() => [])) clues.set(id, list);
+    }));
+    return new Map(ids.filter((id) => clues.has(id)).map((id) => [id, clues.get(id)]));
+  },
+  /** Сколько ачивок открыл игрок: номер игры → [открыто, всего]. */
+  async progress(steam, ids) {
+    const batches = [];
+    for (let i = 0; i < ids.length; i += BATCH) batches.push(ids.slice(i, i + BATCH));
+    const found = await Promise.all(batches.map((batch) => ask('progress', { user: steam, ids: batch.join(',') }).catch(() => [])));
+    return new Map(found.flat().map(([id, open, total]) => [id, [open, total]]));
   },
   /** Серии игр: номер → {titles, games}. Без посредника или при сбое игра идёт без подсказки про серию. */
   async series(ids) {

@@ -148,6 +148,15 @@ dialog::backdrop { background: #151927b8; }
 .frame { position: relative; overflow: hidden; aspect-ratio: 16 / 9; max-height: max(200px, min(58dvh, 100dvh - 412px)); width: 100%; background: var(--deep); display: grid; place-items: center; }
 .frame :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .frame canvas { image-rendering: pixelated; }
+.frame.clues { aspect-ratio: auto; max-height: none; gap: 4px; place-items: stretch; }
+.clue { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 18px; min-height: 92px; padding: 10px 18px; background: var(--panel); }
+.clue:nth-child(-n + 2) { padding-right: 90px; } /* в углу часы */
+.frame .clue img { position: static; width: 72px; height: 72px; object-fit: cover; }
+.clue p { display: grid; gap: 3px; line-height: 1.3; overflow-wrap: anywhere; }
+.clue b { font-size: 1.15rem; }
+.clue span { color: var(--soft); }
+.clue.closed { background: transparent; color: var(--soft); }
+.clue i { display: grid; place-items: center; height: 72px; background: var(--panel); font: 400 1.4rem/1 var(--head); }
 .frame.waiting { align-content: center; gap: 20px; }
 .loader { width: 160px; height: 16px; background: repeating-linear-gradient(90deg, var(--sand) 0 12px, transparent 0 16px); animation: load 1.2s steps(10) infinite; }
 @keyframes load { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
@@ -256,6 +265,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 /* Дуэль */
 .stage.duel { grid-template-columns: minmax(0, 1fr); width: min(100%, 940px); justify-self: center; gap: 16px; }
 .duel .frame { max-height: max(180px, min(58dvh, 100dvh - 480px)); }
+.duel .frame.clues { max-height: none; }
 .on-reveal .duel .frame { max-height: max(180px, min(50dvh, 100dvh - 560px)); }
 .versus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .fighter { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 2px 12px; align-items: center; }
@@ -327,6 +337,11 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .codebox .big { font-size: 1.4rem; }
   .main { gap: 12px; }
   .photo { margin-inline: -16px; gap: 9px; }
+  .clue { grid-template-columns: 52px minmax(0, 1fr); gap: 12px; min-height: 72px; padding: 8px 16px; font-size: .92rem; }
+  .clue:nth-child(-n + 2) { padding-right: 72px; }
+  .frame .clue img { width: 52px; height: 52px; }
+  .clue i { height: 52px; font-size: 1.1rem; }
+  .clue b { font-size: 1rem; }
   .burst { min-width: 52px; height: 44px; top: 9px; right: 9px; }
   .burst b { font-size: 1.05rem; }
   .answers { gap: 11px; }
@@ -371,6 +386,10 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 .typing { padding-top: 6px; }
 .typing .bar, .typing .caption { display: none; }
 .typing .frame, .typing .duel .frame { max-height: calc(var(--seen) * .4); }
+.typing .frame.clues { max-height: calc(var(--seen) * .5); overflow-y: auto; }
+.typing .clue { grid-template-columns: 40px minmax(0, 1fr); min-height: 0; padding-block: 6px; }
+.typing .frame .clue img { width: 40px; height: 40px; }
+.typing .clue.closed { display: none; }
 /* Телефон на боку: кадр слева, ответы справа */
 @media (max-height: 500px) and (orientation: landscape) {
   .bar { min-height: 44px; }
@@ -380,6 +399,10 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .photo { grid-row: 1 / 4; margin: 0; }
   .answers, .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .answer { min-height: 46px; }
+  .clue { grid-template-columns: 44px minmax(0, 1fr); gap: 10px; min-height: 0; padding: 6px 12px; font-size: .88rem; }
+  .frame .clue img { width: 44px; height: 44px; }
+  .clue i { height: 44px; }
+  .clue b { font-size: .95rem; }
   .said .answer { --tall: 60px; height: auto; min-height: var(--tall); }
   .said .text { padding: 5px 0; }
   .said .text:has(small) b { -webkit-line-clamp: 2; }

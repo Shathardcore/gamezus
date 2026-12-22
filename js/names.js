@@ -115,3 +115,12 @@ export function sameSeries(text, series, strict = true) {
   const words = ` ${digits(clean(text))} `;
   return series.titles.some((title) => words.includes(` ${digits(clean(title))} `)) ? null : false;
 }
+
+const COMMON = new Set(['game', 'games', 'with', 'from', 'your', 'into', 'online', 'world', 'simulator', 'episode', 'collection', 'steam', 'this', 'that', 'last', 'dead', 'life', 'dark']);
+/** Выдаёт ли текст название игры: есть ли в нём заметное слово из названия или всё название. */
+export function givesAway(text, name) {
+  const said = ` ${clean(text)} `;
+  const title = clean(name);
+  return said.includes(` ${title} `) || said.includes(` ${title.split(' ').slice(0, 2).join(' ')} `)
+    || title.split(' ').some((w) => w.length > 3 && !COMMON.has(w) && said.includes(` ${w}`));
+}

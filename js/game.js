@@ -1,10 +1,12 @@
 // Правила: комната, выбор игр, раунды и очки. Работает во вкладке ведущего, сети и экранов не касается.
 
-import { canon, isRight, plainName, sameSeries } from './names.js';
+import { canon, givesAway, isRight, plainName, sameSeries } from './names.js';
 
 const PICTURES = ['shot', 'zoom', 'pixels'];
-export const MODES = [...PICTURES, 'hours'];
-export const SOLO_MODES = PICTURES;
+const RIVALRY = ['hours', 'trophies']; // угадывают не игру, а игрока
+export const SOLO_MODES = [...PICTURES, 'clues'];
+export const MODES = [...SOLO_MODES, ...RIVALRY];
+export const isRivalry = (mode) => RIVALRY.includes(mode);
 export const SOURCES = ['ours', 'hits', 'world'];
 export const ROUNDS = [5, 10, 15, 20];
 export const SECONDS = [15, 30, 45];
@@ -13,7 +15,9 @@ export const MAX_PLAYERS = 8;
 export const SPRITES = 12;
 const MAX_GAMES = 5000;
 const MIN_GAMES = 4;
-const MIN_OWNERS = 3; // вдвоём «Кто наиграл больше» решается без догадок
+const MIN_OWNERS = 3; // вдвоём «Кто наиграл больше» и «У кого больше ачивок» решаются без догадок
+const CLUES = 3; // ачивок на раунд
+const PROBE = 150; // у скольких игр за раз спрашиваем открытые ачивки
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const FAMOUS = 400;
@@ -55,10 +59,12 @@ export function sanitizeAvatar(raw) {
   return typeof raw === 'string' && raw.length < 300 && /^https:\/\/avatars\.([\w-]+\.)?steamstatic\.com\/[\w./-]+$/.test(raw) ? raw : null;
 }
 
+const sanitizeSteam = (raw) => (typeof raw === 'string' && /^7656119\d{10}$/.test(raw) ? raw : null);
+
 const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
 
 export class Room {
-  /** details: {hits(), world(), games(ids)} из steam.js */
+  /** details из steam.js: hits(), world(), games(ids), series(ids), awards(ids), progress(steam, ids) */
   constructor(code, details, { loadMs = 7000, revealMs = 8000, solo = false } = {}) {
     Object.assign(this, { code, details, loadMs, revealMs, solo });
     this.players = new Map();
@@ -140,6 +146,7 @@ export class Room {
       case 'library':
         p.games = sanitizeGames(msg.games);
         p.avatar = sanitizeAvatar(msg.avatar);
+        p.steam = sanitizeSteam(msg.steam); // знает только ведущий: по номеру он спрашивает ачивки
         this.notice = null;
         break;
       case 'settings':
@@ -229,10 +236,11 @@ export class Room {
     const rounds = this.fighters ? DUEL_ROUNDS : this.settings.rounds;
     if (duel && this.fighters.length < 2) return { key: 'needRival' };
     // Готовые описания: их названия попадают и в подсказки, чтобы маленькая библиотека не выдавала ответ.
-    const bank = source === 'world' && mode !== 'hours' ? await this.details.world() : await this.details.hits().catch(() => []);
+    const rivalry = isRivalry(mode);
+    const bank = source === 'world' && !rivalry ? await this.details.world() : await this.details.hits().catch(() => []);
     const pool = new Map();
     this.contenders = this.online().filter((p) => p.games.size);
-    if (mode === 'hours' || source === 'ours') {
+    if (rivalry || source === 'ours') {
       for (const p of this.contenders) {
         for (const { id, name, minutes } of p.games.values()) {
           if (!pool.has(id)) pool.set(id, { id, name, owners: [] });
@@ -241,27 +249,34 @@ export class Room {
       }
     } else for (const { id, name } of bank) pool.set(id, { id, name, owners: [] });
 
-    if (mode === 'hours' && this.contenders.length < MIN_OWNERS) return { key: 'needOwners', n: MIN_OWNERS };
-    if (mode === 'hours') for (const [id, g] of pool) if (!g.owners.some((o) => o.minutes)) pool.delete(id);
+    if (rivalry && this.contenders.length < MIN_OWNERS) return { key: 'needOwners', n: MIN_OWNERS };
+    if (rivalry) for (const [id, g] of pool) if (!g.owners.some((o) => o.minutes)) pool.delete(id);
+    if (mode === 'clues') for (const id of pool.keys()) if (id < 0) pool.delete(id); // у игр не из Steam ачивок нет
     if (pool.size < MIN_GAMES) return { key: mode === 'hours' ? 'needHours' : 'needGames', n: MIN_GAMES };
 
     this.bank = new Map(bank.map((g) => [g.id, g]));
     const famous = new Set(bank.slice(0, FAMOUS).map((g) => g.id)); // список начинается с самых известных
-    const chosen = await this.take(pool, famous, rounds);
-    this.queue = chosen.map((g) => (mode === 'hours' ? this.hoursRound(g) : this.pictureRound(g)));
-    if (!this.queue.length) return { key: 'noPictures' };
-    if (mode !== 'hours') {
+    if (mode === 'trophies') {
+      await this.countAwards(pool, famous, rounds);
+      if (this.contenders.length < MIN_OWNERS) return { key: 'needAwards', n: MIN_OWNERS };
+    }
+    const pick = (count, ahead) => (mode === 'clues' ? this.takeWithClues(pool, famous, count, ahead) : this.take(pool, famous, count, ahead));
+    const toRound = { hours: (g) => this.hoursRound(g), trophies: (g) => this.trophiesRound(g), clues: (g) => this.cluesRound(g) }[mode] ?? ((g) => this.pictureRound(g));
+    const chosen = await pick(rounds);
+    this.queue = chosen.map(toRound);
+    if (!this.queue.length) return { key: mode === 'clues' ? 'noClues' : 'noPictures' };
+    if (!rivalry) {
       this.names = nameList([...chosen, ...bank, ...pool.values()]);
       const { gameId } = this;
       this.series = new Map();
       this.learnSeries(chosen);
       if (endless) this.more = async () => {
         const ahead = [this.round, ...this.queue].filter(Boolean).map((r) => r.answer);
-        const next = await this.take(pool, famous, REFILL, ahead);
+        const next = await pick(REFILL, ahead);
         if (gameId !== this.gameId) return;
         this.names = nameList([...ahead.map((g) => ({ name: g.title })), ...next, ...this.names.map((name) => ({ name }))]);
         for (const p of this.online()) this.sendNames(p);
-        this.queue.push(...next.map((g) => this.pictureRound(g)));
+        this.queue.push(...next.map(toRound));
         this.learnSeries(next);
       };
     }
@@ -281,6 +296,36 @@ export class Room {
     this.used.clear();
     const repeat = new Set([...chosen, ...ahead].map((g) => g.id));
     return [...chosen, ...await this.choose(new Map([...pool].filter(([id]) => !repeat.has(id))), famous, count - chosen.length)];
+  }
+
+  /** Как take, но только игры, у которых есть понятные ачивки, не выдающие название. */
+  async takeWithClues(pool, famous, count, ahead = []) {
+    const chosen = [];
+    for (let tries = 0; tries < 4 && chosen.length < count; tries++) {
+      const batch = await this.take(pool, famous, Math.ceil((count - chosen.length) * 1.5), [...ahead, ...chosen]);
+      const awards = await this.details.awards(batch.map((g) => g.id));
+      for (const g of batch) {
+        const clues = (awards.get(g.id) ?? []).filter(([, texts]) => !texts.flat().some((text) => givesAway(text, g.name)));
+        if (clues.length < CLUES || chosen.some((c) => c.id === g.id)) continue;
+        if (chosen.length < count) chosen.push({ ...g, clues: shuffle(clues).slice(0, CLUES) });
+        else this.used.delete(g.id); // пригодится в следующей игре
+      }
+    }
+    return chosen;
+  }
+
+  /** Оставляет в pool игры, где кто-то открыл ачивки, а в contenders тех, чьи ачивки Steam показывает. */
+  async countAwards(pool, famous, rounds) {
+    let ids = this.order(pool, famous).slice(0, PROBE).map((g) => g.id);
+    if (ids.length < Math.min(rounds, pool.size)) {
+      this.used.clear();
+      ids = this.order(pool, famous).slice(0, PROBE).map((g) => g.id);
+    }
+    const found = await Promise.all(this.contenders.map((p) => (p.steam ? this.details.progress(p.steam, ids) : new Map())));
+    this.progress = new Map(this.contenders.map((p, i) => [p.id, found[i]]));
+    this.contenders = this.contenders.filter((p) => this.progress.get(p.id).size);
+    const asked = new Set(ids);
+    for (const id of pool.keys()) if (!asked.has(id) || !this.contenders.some((p) => this.progress.get(p.id).get(id)?.[0])) pool.delete(id);
   }
 
   /** Бесконечная игра подбирает следующие игры заранее. */
@@ -343,14 +388,30 @@ export class Room {
 
   hoursRound(game) {
     const minutes = new Map(game.owners.map((o) => [o.id, o.minutes]));
-    const most = Math.max(...minutes.values());
-    const options = this.contenders.map((p) => ({ title: p.name, player: p.publicId }));
-    const correct = this.contenders.flatMap((p, i) => (minutes.get(p.id) === most ? [i] : []));
-    return this.makeRound(game, game.cover, { options, correct, minutes: this.contenders.map((p) => minutes.get(p.id) ?? null) });
+    return this.rivalryRound(game, (p) => minutes.get(p.id));
   }
 
-  /** options, correct и minutes есть только в «Кто наиграл больше»: в остальных режимах название вводят. */
-  makeRound(game, image, { options = null, correct = null, minutes = null } = {}) {
+  trophiesRound(game) {
+    const owners = new Set(game.owners.map((o) => o.id));
+    const total = Math.max(...this.contenders.map((p) => this.progress.get(p.id).get(game.id)?.[1] ?? 0));
+    return this.rivalryRound(game, (p) => (owners.has(p.id) ? this.progress.get(p.id).get(game.id)?.[0] ?? 0 : undefined), total);
+  }
+
+  /** Кто из игроков впереди. valueOf(p): минуты или ачивки, undefined, если игры у него нет. */
+  rivalryRound(game, valueOf, total = null) {
+    const values = this.contenders.map((p) => valueOf(p) ?? null);
+    const most = Math.max(...values.filter((v) => v !== null));
+    const options = this.contenders.map((p) => ({ title: p.name, player: p.publicId }));
+    const correct = values.flatMap((v, i) => (v === most ? [i] : []));
+    return this.makeRound(game, game.cover, { options, correct, values, total });
+  }
+
+  cluesRound(game) {
+    return this.makeRound(game, game.clues[0][0], { clues: game.clues });
+  }
+
+  /** options, correct и values есть только там, где угадывают игрока: в остальных режимах название вводят. */
+  makeRound(game, image, { options = null, correct = null, values = null, total = null, clues = null } = {}) {
     const owners = [...game.owners].sort((a, b) => b.minutes - a.minutes).map((o) => ({ id: this.players.get(o.id)?.publicId, name: this.players.get(o.id)?.name, minutes: o.minutes }));
     return {
       answer: { id: game.id, title: game.name, cover: game.cover, url: game.url ?? null },
@@ -359,7 +420,9 @@ export class Room {
       focus: [15 + randomInt(71), 15 + randomInt(71)], // точка, из которой отдаляется «Зум», в процентах
       options,
       correct,
-      minutes,
+      values,
+      total,
+      clues,
       ready: new Set(),
       answers: new Map(), // окончательные ответы
       misses: new Map(), // id: неверные попытки ввода
@@ -416,7 +479,7 @@ export class Room {
     this.broadcast();
   }
 
-  /** Ответ: номер игрока в «Кто наиграл больше» или введённое название. */
+  /** Ответ: номер игрока или введённое название игры. */
   answer(p, { n, choice, text, skip }) {
     if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id) || !this.plays(p)) return;
     const { options, correct, answer } = this.round;
@@ -510,7 +573,7 @@ export class Room {
     const r = this.round;
     const open = this.phase === 'reveal';
     const places = this.places();
-    const hours = this.settings.mode === 'hours';
+    const rivalry = isRivalry(this.settings.mode);
     return {
       type: 'state',
       code: this.code,
@@ -539,7 +602,7 @@ export class Room {
         multiplier: open ? q.multiplier : null,
         next: multiplier(q.stats.streak + 1), // множитель следующего верного ответа
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
-        said: open && !hours ? [...new Set([...(r.misses.get(q.id) ?? []), r.answers.get(q.id)].map((a) => a?.said).filter(Boolean))] : [], // все попытки, последняя решающая
+        said: open && !rivalry ? [...new Set([...(r.misses.get(q.id) ?? []), r.answers.get(q.id)].map((a) => a?.said).filter(Boolean))] : [], // все попытки, последняя решающая
         stats: {
           right: q.stats.right,
           total: q.stats.marks.length,
@@ -553,8 +616,9 @@ export class Room {
         image: r.image,
         kind: this.settings.mode,
         focus: r.focus,
-        // В «Кто наиграл больше» угадывают игрока, поэтому сама игра видна сразу.
-        about: hours && this.phase !== 'loading' ? r.answer : null,
+        clues: r.clues,
+        // Когда угадывают игрока, сама игра видна сразу.
+        about: rivalry && this.phase !== 'loading' ? r.answer : null,
         options: this.phase === 'loading' ? null : r.options,
         mine: r.answers.get(p.id)?.said ?? null,
         done: r.answers.has(p.id),
@@ -564,8 +628,9 @@ export class Room {
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,
         answer: open ? r.answer : null,
-        minutes: open ? r.minutes : null,
-        owners: open && !hours ? r.owners : null,
+        values: open ? r.values : null,
+        total: open ? r.total : null,
+        owners: open && !rivalry ? r.owners : null,
         picks: open && r.options ? r.options.map((_, i) => [...r.answers].filter(([, a]) => a.said === i).map(([id]) => this.players.get(id)?.publicId)) : null,
       },
       history: this.phase === 'final' ? this.history : null,
