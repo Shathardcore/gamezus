@@ -252,6 +252,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 .versus.many .fighter .ava { grid-area: 1 / 1 / 3 / 2; width: 40px; height: 40px; }
 .versus.many .hearts { flex-direction: row; gap: 1px; }
 .versus.many .hearts i { width: min(20px, 14%); }
+.bar .hearts i { width: 22px; }
 .hearts b { display: none; font: 400 .8rem/1 var(--head); }
 .losses { color: var(--rose-lit); font-weight: 600; }
 .results .versus.many { max-width: none; }

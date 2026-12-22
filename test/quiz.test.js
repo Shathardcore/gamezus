@@ -184,6 +184,24 @@ test('дуэль кончается, даже если все угадывают
   assert.equal(end.players[1].hearts, 7);
 });
 
+test('бесконечная игра: три сердечка, пул идёт по кругу, на нуле итоги', async (t) => {
+  const { client, room } = await setup(t, { solo: true });
+  const a = client('anna', (m, c) => m.phase === 'play' && !m.round.done && c.send({ type: 'answer', n: m.n, ...(m.n > 60 ? { skip: true } : { text: room.round.answer.title }) }));
+  a.send({ type: 'settings', endless: true, source: 'hits', rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(end.n, 63);
+  assert.equal(end.notice, null);
+  assert.equal(end.players[0].hearts, 0);
+  assert.equal(end.players[0].stats.right, 60);
+  const titles = end.history.map((g) => g.title);
+  assert.ok(titles.every((title, i) => title !== titles[i + 1]), 'подряд одна и та же игра');
+  const { client: crowd } = await setup(t);
+  const b = crowd('boris');
+  b.send({ type: 'settings', endless: true });
+  assert.equal((await b.until((m) => m.settings)).settings.endless, false);
+});
+
 test('дуэли нужен соперник, вошедший посреди неё смотрит', async (t) => {
   const { client, room } = await setup(t, { revealMs: 2000 });
   const a = client('anna');

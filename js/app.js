@@ -307,10 +307,11 @@ function home() {
 
 // ---------- комната ----------
 
-const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '') + (isDuel() ? `, ${t('duel').toLowerCase()}` : '');
+const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '') + (isDuel() ? `, ${t('duel').toLowerCase()}` : '') + (isEndless() ? `, ${t('endless').toLowerCase()}` : '');
 const isHard = () => state.settings.hard && state.settings.mode !== 'hours';
 
 const isDuel = () => state.settings.duel;
+const isEndless = () => state.settings.endless; // только в игре одному
 const fighters = () => state.players.filter((p) => p.hearts !== null);
 /** Я не отвечаю в этом раунде: выбыл раньше или вошёл посреди дуэли. */
 const amWatching = () => {
@@ -321,9 +322,11 @@ const amWatching = () => {
 function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
+  const open = isDuel() || isEndless(); // число раундов заранее неизвестно
   return el('header.bar',
     logo(),
-    inGame ? el('span.pageno', el('span.sr', isDuel() ? t('roundN', { n }) : t('roundOf', { n, total: state.settings.rounds })), el('b', { 'aria-hidden': 'true' }, String(n)), !isDuel() && el('span', { 'aria-hidden': 'true' }, `/${state.settings.rounds}`)) : langSwitch(),
+    inGame ? el('span.pageno', el('span.sr', open ? t('roundN', { n }) : t('roundOf', { n, total: state.settings.rounds })), el('b', { 'aria-hidden': 'true' }, String(n)), !open && el('span', { 'aria-hidden': 'true' }, `/${state.settings.rounds}`)) : langSwitch(),
+    inGame && isEndless() && heartRow(state.players[0], 3),
     inGame && el('span.modename', modeName()),
     soundSwitch());
 }
@@ -374,7 +377,7 @@ function lobby(fresh) {
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
             el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b', t(id)), el('span', t(`${id}About`))))),
-          el('div.toggles', (state.solo ? ['hard'] : ['hard', 'duel']).map((id) =>
+          el('div.toggles', (state.solo ? ['hard', 'endless'] : ['hard', 'duel']).map((id) =>
             el(`button.toggle.${id}`, { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', [id]: !state.settings[id] }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(id)), t(`${id}About`))))),
           settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
           settingRow('rounds', ROUNDS, t('rounds')),
@@ -393,10 +396,11 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String((only ? 'ours' : String(state.settings[b.dataset.set])) === b.dataset.value));
     b.disabled = !state.isHost || only;
   }
-  $('[data-set=rounds]').closest('.pick').hidden = isDuel();
+  $('[data-set=rounds]').closest('.pick').hidden = isDuel() || isEndless();
   $('[data-set=hearts]').closest('.pick').hidden = !isDuel();
   $('.duel')?.setAttribute('aria-checked', String(isDuel()));
   if ($('.duel')) $('.duel').disabled = !state.isHost;
+  $('.endless')?.setAttribute('aria-checked', String(isEndless()));
   $('.hard').setAttribute('aria-checked', String(isHard()));
   $('.hard').disabled = !state.isHost || hoursMode;
   $('[data-start]').hidden = !state.isHost;
@@ -416,7 +420,7 @@ function lobby(fresh) {
 }
 
 // Рекорды одиночной игры (records2: с вводом названий) свои для каждого набора настроек.
-const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', state.settings.rounds, state.settings.seconds].join(':');
+const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds].join(':');
 const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 
 function nameLines(p, ...details) {
@@ -508,14 +512,17 @@ function frame(r, playing) {
 
 // ---------- дуэль ----------
 
+const heartRow = (p, total) => el('span.hearts', { role: 'img', 'aria-label': t('heartsLeft', { n: p.hearts }) },
+  Array.from({ length: total }, (_, i) => drawing(p.hurt && i === p.hearts ? 'i.lost' : 'i', heartSvg(i < p.hearts))),
+  el('b', { 'aria-hidden': 'true' }, String(p.hearts)));
+
 /** Участники и их сердечки над кадром, как полоски здоровья в файтинге. Двое стоят лицом к лицу. */
 function versus() {
   const all = fighters();
   return el(all.length > 2 ? 'div.versus.many' : 'div.versus', all.map((p) => {
     const chip = el('div.fighter', avatar(p),
       el('span.nick', { title: p.name }, p.name),
-      el('span.hearts', { role: 'img', 'aria-label': t('heartsLeft', { n: p.hearts }) }, Array.from({ length: state.settings.hearts }, (_, i) =>
-        drawing(p.hurt && i === p.hearts ? 'i.lost' : 'i', heartSvg(i < p.hearts))), el('b', { 'aria-hidden': 'true' }, String(p.hearts))));
+      heartRow(p, state.settings.hearts));
     chip.classList.toggle('done', state.phase === 'play' && p.answered);
     chip.classList.toggle('off', !p.online || (!p.hearts && !p.hurt));
     return chip;
@@ -662,7 +669,7 @@ function round(fresh) {
             : [el('p.big', verdict(r)), isDuel() && !amWatching() && el('p.losses', losses()), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
         r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
           : playing ? el('div.reply') : saidList(),
-        !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t(state.n < state.settings.rounds ? 'next' : 'toResults'))),
+        !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((isEndless() ? state.players[0].hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'))),
       !isDuel() && el('aside.side', { 'data-board': '' })));
     if (playing) {
       if (amWatching()) app.querySelector('.reply')?.append(el('p.sent', t(fighters().some((p) => p.id === state.me) ? 'youAreOut' : 'watching')));

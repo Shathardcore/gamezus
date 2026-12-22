@@ -18,6 +18,9 @@ const MAX_POINTS = 100; // за мгновенный ответ, к концу �
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const FAMOUS = 400;
 const DUEL_ROUNDS = 30; // предел дуэли: если все угадывают, сердечки не тают
+const ENDLESS_HEARTS = 3;
+const REFILL = 20; // бесконечная игра: порция игр про запас
+const LOW = 10; // столько игр впереди, когда пора за следующей порцией
 const TRIES = 3; // попыток ввести название за раунд
 const TYPING_MS = 3000; // столько времени на ввод названия не отнимает очков
 const MAX_NAMES = 4000; // подсказок на всю игру: больше незачем гонять по сети
@@ -60,7 +63,7 @@ export class Room {
     Object.assign(this, { code, details, loadMs, revealMs, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, rounds: 10, hearts: 3, seconds: 30 };
+    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, rounds: 10, hearts: 3, seconds: 30 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -68,7 +71,7 @@ export class Room {
     this.notice = null; // {key, n}: каждый игрок видит текст на своём языке
     this.gameId = 0;
     this.names = []; // подсказки к вводу
-    this.fighters = null; // участники, пока идёт дуэль
+    this.fighters = null; // участники, пока идёт дуэль или бесконечная игра
     this.history = [];
   }
 
@@ -145,6 +148,7 @@ export class Room {
         if (SOURCES.includes(msg.source)) this.settings.source = msg.source;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
+        if (typeof msg.endless === 'boolean' && this.solo) this.settings.endless = msg.endless;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
@@ -196,8 +200,10 @@ export class Room {
     this.history = [];
     this.names = [];
     this.notice = null;
-    this.fighters = this.settings.duel ? this.online() : null;
-    for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats(), hearts: this.fighters?.includes(p) ? this.settings.hearts : null, hurt: false, outAt: Infinity });
+    const { duel, endless } = this.settings;
+    const hearts = endless ? ENDLESS_HEARTS : this.settings.hearts;
+    this.fighters = duel || endless ? this.online() : null;
+    for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats(), hearts: this.fighters?.includes(p) ? hearts : null, hurt: false, outAt: Infinity });
     this.broadcast();
     const failed = await this.prepare().catch((e) => {
       console.warn('prepare', e);
@@ -219,9 +225,9 @@ export class Room {
 
   /** Собирает раунды на всю игру. Возвращает причину, если играть не во что. */
   async prepare() {
-    const { mode, source } = this.settings;
+    const { mode, source, duel, endless } = this.settings;
     const rounds = this.fighters ? DUEL_ROUNDS : this.settings.rounds;
-    if (this.fighters?.length < 2) return { key: 'needRival' };
+    if (duel && this.fighters.length < 2) return { key: 'needRival' };
     // Готовые описания: их названия попадают и в подсказки, чтобы маленькая библиотека не выдавала ответ.
     const bank = source === 'world' && mode !== 'hours' ? await this.details.world() : await this.details.hits().catch(() => []);
     const pool = new Map();
@@ -241,22 +247,46 @@ export class Room {
 
     this.bank = new Map(bank.map((g) => [g.id, g]));
     const famous = new Set(bank.slice(0, FAMOUS).map((g) => g.id)); // список начинается с самых известных
-    let chosen = await this.choose(pool, famous, rounds);
-    if (chosen.length < Math.min(rounds, pool.size) && this.used.size) {
-      this.used.clear(); // всё уже показывали, начинаем пул заново
-      const repeat = new Set(chosen.map((g) => g.id));
-      const more = await this.choose(new Map([...pool].filter(([id]) => !repeat.has(id))), famous, rounds - chosen.length);
-      chosen = [...chosen, ...more];
-    }
+    const chosen = await this.take(pool, famous, rounds);
     this.queue = chosen.map((g) => (mode === 'hours' ? this.hoursRound(g) : this.pictureRound(g)));
     if (!this.queue.length) return { key: 'noPictures' };
     if (mode !== 'hours') {
       this.names = nameList([...chosen, ...bank, ...pool.values()]);
       const { gameId } = this;
-      this.series = new Map(); // придёт, пока показывается первая картинка: игру не задерживает
-      this.details.series?.(chosen.map((g) => g.id)).then((found) => gameId === this.gameId && (this.series = found)).catch((e) => console.warn('series', e));
+      this.series = new Map();
+      this.learnSeries(chosen);
+      if (endless) this.more = async () => {
+        const ahead = [this.round, ...this.queue].filter(Boolean).map((r) => r.answer);
+        const next = await this.take(pool, famous, REFILL, ahead);
+        if (gameId !== this.gameId) return;
+        this.names = nameList([...ahead.map((g) => ({ name: g.title })), ...next, ...this.names.map((name) => ({ name }))]);
+        for (const p of this.online()) this.sendNames(p);
+        this.queue.push(...next.map((g) => this.pictureRound(g)));
+        this.learnSeries(next);
+      };
     }
     return null;
+  }
+
+  /** Серии приходят, пока показывается картинка: игру они не задерживают. */
+  learnSeries(games) {
+    const { series } = this;
+    this.details.series?.(games.map((g) => g.id)).then((found) => found.forEach((s, id) => series.set(id, s))).catch((e) => console.warn('series', e));
+  }
+
+  /** До count игр, которых ещё не было. Когда показано всё, пул начинается заново, кроме игр из ahead. */
+  async take(pool, famous, count, ahead = []) {
+    const chosen = await this.choose(pool, famous, count);
+    if (chosen.length >= Math.min(count, pool.size) || !this.used.size) return chosen;
+    this.used.clear();
+    const repeat = new Set([...chosen, ...ahead].map((g) => g.id));
+    return [...chosen, ...await this.choose(new Map([...pool].filter(([id]) => !repeat.has(id))), famous, count - chosen.length)];
+  }
+
+  /** Бесконечная игра подбирает следующие игры заранее. */
+  refill() {
+    this.refilling ??= this.more().catch((e) => console.warn('refill', e)).finally(() => (this.refilling = null));
+    return this.refilling;
   }
 
   /** До count игр с описаниями. Среди библиотек встречаются программы и удалённые игры, поэтому берём с запасом. */
@@ -338,12 +368,24 @@ export class Room {
 
   // ---------- ход раунда ----------
 
-  nextRound() {
+  async nextRound() {
     clearTimeout(this.timer);
-    const over = this.fighters ? this.alive().length < 2 || this.n >= DUEL_ROUNDS : this.n >= this.settings.rounds;
+    const { duel, endless, rounds } = this.settings;
+    const over = endless ? !this.alive().length : duel ? this.alive().length < 2 || this.n >= DUEL_ROUNDS : this.n >= rounds;
+    if (endless && !over && this.queue.length < LOW) {
+      const { gameId } = this;
+      const refill = this.refill();
+      if (!this.queue.length) {
+        this.phase = 'loading';
+        this.round = null;
+        this.broadcast();
+        await refill;
+        if (gameId !== this.gameId) return;
+      }
+    }
     this.round = over ? null : this.queue.shift() ?? null;
     if (!this.round) {
-      if (!over && !this.fighters) this.notice = { key: 'shortGame' };
+      if (!over && !duel) this.notice = { key: 'shortGame' };
       this.phase = 'final';
       this.round = null;
       this.broadcast();
@@ -428,10 +470,10 @@ export class Room {
     this.broadcast();
   }
 
-  /** Кто не угадал, теряет сердечко. Если так вылетели бы все оставшиеся, последние сердечки остаются при них. */
+  /** Кто не угадал, теряет сердечко. В дуэли, если так вылетели бы все оставшиеся, последние сердечки остаются при них. */
   strike(answers) {
     const alive = this.alive();
-    const safe = alive.every((p) => p.hearts === 1 && !answers.get(p.id)?.right);
+    const safe = this.settings.duel && alive.every((p) => p.hearts === 1 && !answers.get(p.id)?.right);
     for (const p of this.fighters) {
       p.hurt = !safe && alive.includes(p) && !answers.get(p.id)?.right;
       if (p.hurt && --p.hearts === 0) p.outAt = this.n;

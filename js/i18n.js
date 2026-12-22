@@ -78,6 +78,8 @@ const TEXT = {
   world: ['Все платформы', 'Усі платформи', 'All platforms'],
   duel: ['Дуэль', 'Дуель', 'Duel'],
   duelAbout: ['На вылет: не угадал, теряешь сердечко', 'На виліт: не вгадав, втрачаєш сердечко', 'Knockout: miss a game, lose a heart'],
+  endless: ['Бесконечная', 'Нескінченна', 'Endless'],
+  endlessAbout: ['Играешь, пока не кончатся 3 сердечка', 'Граєш, доки не скінчаться 3 сердечка', 'Play until you lose all 3 hearts'],
   hearts: ['Сердечки', 'Сердечка', 'Hearts'],
   heartsLeft: ['Сердечек: {n}', 'Сердечок: {n}', 'Hearts: {n}'],
   needRival: ['Для дуэли нужен хотя бы ещё один игрок', 'Для дуелі потрібен хоча б ще один гравець', 'A duel needs at least one more player'],
