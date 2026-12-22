@@ -99,3 +99,19 @@ export function isRight(text, answer, { strict = true, names = [] } = {}) {
   if (short.length > 2 && !others.some((o) => acronym(o.trim()) === short)) goals.push(short);
   return said.some((s) => !taken.has(s) && goals.some((g) => numbers(s) === numbers(g) && typos(s, g) <= (g === short ? 0 : allowed(g.length))));
 }
+
+const noYear = (name) => name.replace(/\([^)]*\)/g, ' '); // «BioShock (2007)» в Steam
+
+/**
+ * Из той же ли серии названная игра. series: {titles: названия серии, games: все её игры}.
+ * null, если серия неизвестна или уверенности нет: «Portal Knights» не из серии Portal, а «Rainbow Six Siege» из Rainbow Six.
+ */
+export function sameSeries(text, series, strict = true) {
+  if (!series) return null;
+  const said = readings(noYear(text)).map(canon).filter(Boolean);
+  const known = [...series.titles, ...series.games].map(noYear);
+  if (known.some((name) => said.includes(canon(name)))) return true;
+  if (!strict && known.some((name) => isRight(text, name, { strict: false }))) return true;
+  const words = ` ${digits(clean(text))} `;
+  return series.titles.some((title) => words.includes(` ${digits(clean(title))} `)) ? null : false;
+}

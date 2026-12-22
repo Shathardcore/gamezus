@@ -552,7 +552,7 @@ function loading(fresh) {
 function verdict(r) {
   if (amWatching()) return losses();
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
-  if (r.mine === null) return t('timeUp');
+  if (r.mine === null) return t(r.done ? 'gaveUp' : 'timeUp');
   if (!r.right) return t('miss');
   return multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`;
 }
@@ -580,7 +580,8 @@ function guessBox() {
     ...(!hard && { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': 'hints', 'aria-expanded': 'false' }) });
   let active = 0;
   const answer = (text) => {
-    input.blur();
+    input.value = '';
+    update();
     send({ type: 'answer', n: state.n, text });
   };
   const mark = (i) => {
@@ -590,11 +591,13 @@ function guessBox() {
     else input.removeAttribute('aria-activedescendant');
   };
   const update = () => {
-    const found = suggest(hints, input.value);
+    const misses = state.round.misses.map((m) => m.text); // отвергнутое больше не предлагаем
+    const found = hard ? [] : suggest(hints, input.value, 6 + misses.length).filter((name) => !misses.includes(name)).slice(0, 6);
     list.replaceChildren(...found.map((name, i) => el('li', { id: `hint${i}`, role: 'option', onclick: () => answer(name), onpointermove: () => i !== active && mark(i) }, name)));
     list.hidden = !found.length;
-    none.textContent = !found.length && input.value.trim().length > 2 ? t('noHints') : '';
-    input.setAttribute('aria-expanded', String(!list.hidden));
+    none.textContent = !hard && !found.length && input.value.trim().length > 2 ? t('noHints') : '';
+    if (!hard) input.setAttribute('aria-expanded', String(!list.hidden));
+    input.classList.remove('missed');
     mark(0);
   };
   if (!hard) {
@@ -612,12 +615,27 @@ function guessBox() {
     const text = hard ? input.value.trim() : list.children[active]?.textContent;
     if (text) answer(text);
     else toast(t(hard ? 'typeFull' : 'pickHint'));
-  } }, el('div.row', input, hard && el('button.btn', { type: 'submit' }, t('sendAnswer'))), !hard && list, !hard && none);
+  } }, el('div.row', input, hard && el('button.btn', { type: 'submit' }, t('sendAnswer'))), !hard && list, !hard && none,
+  el('div.foot', el('ul.misses', { 'aria-live': 'polite' }), el('button.link', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, skip: true }) }, t('giveUp'))));
+}
+
+/** Показывает промахи и сколько попыток осталось. Поле остаётся в фокусе, чтобы сразу вводить дальше. */
+function showMisses({ misses, triesLeft }) {
+  app.querySelector('[data-tries]').textContent = t('triesLeft', { n: triesLeft });
+  const list = app.querySelector('.misses');
+  if (list.children.length === misses.length) return;
+  // Серию называем, только когда она точно известна.
+  list.replaceChildren(...misses.map(({ text, series }) => el('li', el('s', text), series !== null && el(series ? 'b.same' : 'span', t(series ? 'sameSeries' : 'otherSeries')))));
+  const input = app.querySelector('.guess input');
+  input.placeholder = t('missedTry', { n: triesLeft });
+  input.classList.add('missed');
+  sounds.wrong();
+  buzz(30);
 }
 
 /** Что ввёл каждый игрок, после раунда. */
-const saidList = () => el('ul.said', state.players.filter((p) => p.said !== null).map((p) =>
-  el(`li.answer.${p.stats.marks.at(-1)}`, avatar(p), el('span.text', el('b', p.said), el('small', p.name)))));
+const saidList = () => el('ul.said', state.players.filter((p) => p.said.length).map((p) =>
+  el(`li.answer.${p.stats.marks.at(-1)}`, avatar(p), el('span.text', el('b', p.said.at(-1)), el('small', p.name, p.said.length > 1 && `, ${t('earlier', { list: p.said.slice(0, -1).join(', ') })}`)))));
 
 const nextRound = () => send({ type: 'next', n: state.n });
 
@@ -639,7 +657,7 @@ function round(fresh) {
       el('div.main',
         el('div.photo', box, playing && burst, playing && fuse),
         el('div.caption', { 'aria-live': 'polite' },
-          playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), game && el('p', game.title)]
+          playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), !r.options && !amWatching() && el('p.tries', { 'data-tries': '' }), game && el('p', game.title)]
             : [el('p.big', verdict(r)), isDuel() && !amWatching() && el('p.losses', losses()), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
         r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
           : playing ? el('div.reply') : saidList(),
@@ -647,7 +665,7 @@ function round(fresh) {
       !isDuel() && el('aside.side', { 'data-board': '' })));
     if (playing) {
       if (amWatching()) app.querySelector('.reply')?.append(el('p.sent', t(fighters().some((p) => p.id === state.me) ? 'youAreOut' : 'watching')));
-      else if (!r.options && r.mine === null) {
+      else if (!r.options && !r.done) {
         app.querySelector('.reply').append(guessBox());
         if (matchMedia('(pointer: fine)').matches) app.querySelector('.guess input').focus({ preventScroll: true });
       }
@@ -666,7 +684,11 @@ function round(fresh) {
       buzz(right ? [14, 40, 22] : 30);
     }
   }
-  if (playing && !r.options && r.mine !== null) app.querySelector('.reply').replaceChildren(el('p.sent', t('yourAnswer', { text: r.mine })));
+  if (playing && !r.options && r.done) {
+    app.querySelector('.reply').replaceChildren(el('p.sent', r.mine === null ? t('gaveUp') : t('yourAnswer', { text: r.mine })));
+    app.querySelector('[data-tries]').textContent = '';
+    app.classList.remove('typing'); // поле исчезло вместе с фокусом
+  } else if (app.querySelector('.guess')) showMisses(r);
   if (r.options) app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
     b.disabled = !playing || r.mine !== null || amWatching();
@@ -704,7 +726,7 @@ function playerNote(p) {
   if (state.phase === 'play') return t(p.answered ? 'answered' : 'thinking');
   const mark = p.stats.marks.at(-1);
   if (state.phase !== 'reveal' || !mark) return '';
-  return p.ms === null ? markText(mark) : `${markText(mark)}, ${seconds(p.ms)}`;
+  return p.ms === null || mark === 'none' ? markText(mark) : `${markText(mark)}, ${seconds(p.ms)}`;
 }
 
 /** Таблица игроков. В итогах добавляются среднее время, лучшая серия и отметки по раундам. */

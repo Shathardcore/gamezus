@@ -1,6 +1,6 @@
 // Правила: комната, выбор игр, раунды и очки. Работает во вкладке ведущего, сети и экранов не касается.
 
-import { canon, isRight, plainName } from './names.js';
+import { canon, isRight, plainName, sameSeries } from './names.js';
 
 const PICTURES = ['shot', 'zoom', 'pixels'];
 export const MODES = [...PICTURES, 'hours'];
@@ -18,6 +18,7 @@ const MAX_POINTS = 100; // за мгновенный ответ, к концу �
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const FAMOUS = 400;
 const DUEL_ROUNDS = 30; // предел дуэли: если все угадывают, сердечки не тают
+const TRIES = 3; // попыток ввести название за раунд
 const TYPING_MS = 3000; // столько времени на ввод названия не отнимает очков
 const MAX_NAMES = 4000; // подсказок на всю игру: больше незачем гонять по сети
 
@@ -249,7 +250,12 @@ export class Room {
     }
     this.queue = chosen.map((g) => (mode === 'hours' ? this.hoursRound(g) : this.pictureRound(g)));
     if (!this.queue.length) return { key: 'noPictures' };
-    if (mode !== 'hours') this.names = nameList([...chosen, ...bank, ...pool.values()]);
+    if (mode !== 'hours') {
+      this.names = nameList([...chosen, ...bank, ...pool.values()]);
+      const { gameId } = this;
+      this.series = new Map(); // придёт, пока показывается первая картинка: игру не задерживает
+      this.details.series?.(chosen.map((g) => g.id)).then((found) => gameId === this.gameId && (this.series = found)).catch((e) => console.warn('series', e));
+    }
     return null;
   }
 
@@ -325,7 +331,8 @@ export class Room {
       correct,
       minutes,
       ready: new Set(),
-      answers: new Map(),
+      answers: new Map(), // окончательные ответы
+      misses: new Map(), // id: неверные попытки ввода
     };
   }
 
@@ -368,9 +375,16 @@ export class Room {
   }
 
   /** Ответ: номер игрока в «Кто наиграл больше» или введённое название. */
-  answer(p, { n, choice, text }) {
+  answer(p, { n, choice, text, skip }) {
     if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id) || !this.plays(p)) return;
     const { options, correct, answer } = this.round;
+    const earlier = this.round.misses.get(p.id) ?? [];
+    if (skip === true && !options) { // «Не знаю»: остальным незачем ждать
+      this.round.answers.set(p.id, { said: earlier.at(-1)?.said ?? null, right: false, ms: Date.now() - this.startedAt, points: 0 });
+      this.broadcast();
+      this.checkAnswers();
+      return;
+    }
     if (options ? !Number.isInteger(choice) || choice < 0 || choice >= options.length : typeof text !== 'string' || !text.trim()) return;
     const total = this.settings.seconds * 1000;
     const ms = Math.min(total, Date.now() - this.startedAt);
@@ -378,7 +392,17 @@ export class Room {
     const right = options ? correct.includes(choice) : isRight(said, answer.title, { strict: !this.settings.hard, names: this.names });
     const free = options ? 0 : TYPING_MS;
     const spent = Math.max(0, ms - free) / (total - free);
-    this.round.answers.set(p.id, { said, right, ms, points: right ? Math.round(MAX_POINTS * (1 - spent)) : 0 });
+    const result = { said, right, ms, points: right ? Math.round(MAX_POINTS * (1 - spent)) : 0 };
+    if (!options && !right) {
+      if (earlier.some((m) => canon(m.said) === canon(said))) return; // повтор попытку не тратит
+      const misses = [...earlier, { ...result, series: sameSeries(said, this.series.get(answer.id), !this.settings.hard) }];
+      this.round.misses.set(p.id, misses);
+      if (misses.length < TRIES) {
+        if (p.send) p.send(this.view(p)); // остальным о промахе знать рано
+        return;
+      }
+    }
+    this.round.answers.set(p.id, result);
     this.broadcast();
     this.checkAnswers();
   }
@@ -392,7 +416,8 @@ export class Room {
   reveal() {
     if (this.phase !== 'play') return;
     this.phase = 'reveal';
-    const { answers, answer } = this.round;
+    const { answers, misses, answer } = this.round;
+    for (const [id, list] of misses) if (!answers.has(id)) answers.set(id, list.at(-1)); // время вышло раньше попыток
     const before = this.places();
     for (const p of this.players.values()) if (this.plays(p)) this.settle(p, answers.get(p.id));
     if (this.fighters) this.strike(answers);
@@ -422,7 +447,7 @@ export class Room {
     p.gained = Math.round(p.base * p.multiplier);
     p.score += p.gained;
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
-    s.marks.push(a?.right ? 'right' : a ? 'wrong' : 'none');
+    s.marks.push(a?.right ? 'right' : (a?.said ?? null) !== null ? 'wrong' : 'none');
     s.best = Math.max(s.best, s.streak);
     if (a?.right) {
       s.right++;
@@ -472,7 +497,7 @@ export class Room {
         multiplier: open ? q.multiplier : null,
         next: multiplier(q.stats.streak + 1), // множитель следующего верного ответа
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
-        said: open && !hours ? (r.answers.get(q.id)?.said ?? null) : null,
+        said: open && !hours ? [...new Set([...(r.misses.get(q.id) ?? []), r.answers.get(q.id)].map((a) => a?.said).filter(Boolean))] : [], // все попытки, последняя решающая
         stats: {
           right: q.stats.right,
           total: q.stats.marks.length,
@@ -490,6 +515,9 @@ export class Room {
         about: hours && this.phase !== 'loading' ? r.answer : null,
         options: this.phase === 'loading' ? null : r.options,
         mine: r.answers.get(p.id)?.said ?? null,
+        done: r.answers.has(p.id),
+        misses: (r.misses.get(p.id) ?? []).map((m) => ({ text: m.said, series: m.series })),
+        triesLeft: TRIES - (r.misses.get(p.id)?.length ?? 0),
         right: open ? (r.answers.get(p.id)?.right ?? false) : null,
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,

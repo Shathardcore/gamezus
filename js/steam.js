@@ -84,4 +84,9 @@ export const details = {
     }));
     return ids.map((id) => known.get(id)).filter(Boolean);
   },
+  /** Серии игр: номер → {titles, games}. Без посредника или при сбое игра идёт без подсказки про серию. */
+  async series(ids) {
+    const found = connected() ? await ask('series', { ids: ids.join(',') }).catch(() => []) : [];
+    return new Map(found.map(([id, titles, games]) => [id, { titles, games }]));
+  },
 };

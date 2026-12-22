@@ -181,6 +181,16 @@ button.answer:active:not(:disabled) { transform: translateY(var(--dot)); }
 .hints { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .hints li { display: flex; align-items: center; min-height: 44px; padding: 6px 14px; background: var(--raised); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .hints [aria-selected=true] { background: var(--lifted); --edge: var(--sand); }
+.guess input.missed { --edge: var(--rose-lit); }
+.guess input.missed::placeholder { color: var(--rose-lit); }
+.tries { color: var(--soft); }
+.misses { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--soft); }
+.misses li { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.misses b { color: var(--green-lit); font-weight: 600; }
+.misses span { color: var(--rose-lit); }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.foot .link { flex: none; margin-left: auto; }
+.misses:empty { display: none; }
 .nohints { color: var(--soft); }
 .nohints:empty { display: none; }
 .sent { padding: 14px; background: var(--panel); font-weight: 600; overflow-wrap: anywhere; }

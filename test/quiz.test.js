@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MODES, Room, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
-import { isRight, makeIndex, plainName, suggest } from '../js/names.js';
+import { isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
 import { toDetails } from '../worker/steam.js';
@@ -50,7 +50,7 @@ async function setup(t, options = {}, source = details) {
   };
   return { client, room };
 }
-const answerWith = (choice) => (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice, text: c.names?.[choice] });
+const answerWith = (choice) => (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice, text: c.names?.[choice + m.round.misses.length] });
 
 for (const mode of MODES) for (const hard of [false, true]) {
   test(`игра целиком: ${mode}${hard ? ', хард' : ''}`, async (t) => {
@@ -69,7 +69,7 @@ for (const mode of MODES) for (const hard of [false, true]) {
       assert.equal(m.round.correct, null);
       assert.equal(m.round.answer, null);
       assert.equal(m.round.options?.length ?? 0, mode === 'hours' ? 3 : 0);
-      assert.ok(m.players.every((p) => p.said === null)); // чужие ответы видны только после раунда
+      assert.ok(m.players.every((p) => !p.said.length)); // чужие ответы видны только после раунда
     }
     for (const m of a.all.filter((s) => s.phase === 'reveal')) {
       if (mode === 'hours') {
@@ -143,7 +143,7 @@ test('Steam не отвечает: игра возвращается в комн
 
 test('серия умножает очки до ×2, ошибка обнуляет серию', async (t) => {
   const { client, room } = await setup(t, { solo: true });
-  const a = client('anna', (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, text: m.n === 5 ? 'Tetris' : room.round.answer.title }));
+  const a = client('anna', (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, text: m.n === 5 ? `Tetris ${m.round.misses.length}` : room.round.answer.title }));
   a.send({ type: 'settings', source: 'hits', rounds: 5 });
   a.send({ type: 'start' });
   const end = await a.until((m) => m.phase === 'final');
@@ -156,7 +156,7 @@ test('серия умножает очки до ×2, ошибка обнуляе
 /** Дуэль, где known[i](n) говорит, угадает ли игрок i в раунде n. */
 const duel = async (t, known, settings = {}) => {
   const { client, room } = await setup(t);
-  const all = known.map((right, i) => client(`p${i}`, (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, text: right(m.n) ? room.round.answer.title : 'Tetris' })));
+  const all = known.map((right, i) => client(`p${i}`, (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, text: right(m.n) ? room.round.answer.title : `Tetris ${m.round.misses.length}` })));
   all[0].send({ type: 'settings', duel: true, source: 'hits', rounds: 5, ...settings });
   all[0].send({ type: 'start' });
   const end = await all[0].until((m) => m.phase === 'final');
@@ -201,6 +201,80 @@ test('дуэли нужен соперник, вошедший посреди н
   const alone = (await setup(t, { solo: true })).client('anna');
   alone.send({ type: 'settings', duel: true });
   assert.equal((await alone.until((m) => m.settings)).settings.duel, false);
+});
+
+test('три попытки: повтор не считается, верная спасает раунд, чужие промахи не видны', async (t) => {
+  const { client, room } = await setup(t, { revealMs: 2000 });
+  const a = client('anna');
+  const b = client('boris');
+  a.send({ type: 'settings', source: 'hits' });
+  a.send({ type: 'start' });
+  await b.until((m) => m.phase === 'play');
+  const say = (c, text) => c.send({ type: 'answer', n: 1, text });
+  say(a, 'Tetris');
+  say(a, 'TETRIS');
+  let m = await a.until((s) => s.round.misses.length === 1);
+  assert.equal(m.round.triesLeft, 2);
+  assert.equal(m.round.mine, null);
+  say(a, 'Pong');
+  say(a, room.round.answer.title);
+  assert.ok(b.last.players.every((p) => !p.said.length));
+  for (const text of ['A1', 'A2', 'A3', room.round.answer.title]) say(b, text);
+  m = await b.until((s) => s.phase === 'reveal');
+  assert.deepEqual(m.players.map((p) => [p.stats.marks[0], p.said.length]), [['right', 3], ['wrong', 3]]);
+});
+
+test('«Не знаю» заканчивает раунд, подсказка про серию приходит с промахом', async (t) => {
+  const source = { ...details, series: async (ids) => new Map(ids.map((id) => [id, { titles: ['Tetris'], games: ['Tetris 99'] }])) };
+  const { client } = await setup(t, { solo: true, revealMs: 2000 }, source);
+  const a = client('anna');
+  a.send({ type: 'settings', source: 'hits' });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  a.send({ type: 'answer', n: 1, text: 'Tetris 99' });
+  a.send({ type: 'answer', n: 1, text: 'Pong' });
+  assert.deepEqual((await a.until((m) => m.round.misses.length === 2)).round.misses.map((m) => m.series), [true, false]);
+  a.send({ type: 'answer', n: 1, skip: true });
+  assert.equal((await a.until((m) => m.phase === 'reveal')).players[0].stats.marks[0], 'wrong');
+  a.send({ type: 'next', n: 1 });
+  await a.until((m) => m.phase === 'play' && m.n === 2);
+  a.send({ type: 'answer', n: 2, skip: true });
+  assert.equal((await a.until((m) => m.phase === 'reveal' && m.n === 2)).players[0].stats.marks[1], 'none');
+});
+
+test('серия: точная, неизвестная и сомнительная', () => {
+  const portal = { titles: ['Portal'], games: ['Portal', 'Portal 2', 'Portal: Still Alive'] };
+  assert.equal(sameSeries('Portal 2', portal), true);
+  assert.equal(sameSeries('Half-Life', portal), false);
+  assert.equal(sameSeries('Portal Knights', portal), null);
+  assert.equal(sameSeries('Portal', undefined), null);
+  assert.equal(sameSeries('BioShock (2007)', { titles: ['Bioshock'], games: ['BioShock Infinite'] }), true);
+  const gta = { titles: ['Grand Theft Auto'], games: ['Grand Theft Auto IV', 'Grand Theft Auto V'] };
+  assert.equal(sameSeries('gta 4', gta, false), true);
+  assert.equal(sameSeries('gta 4', gta), false);
+});
+
+test('посредник: серии игр Steam и IGDB', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  const series = [{ name: 'Portal', games: [{ name: 'Portal' }, { name: 'Portal 2' }] }];
+  globalThis.fetch = async (url) => Response.json(url.includes('oauth2') ? { access_token: 'T', expires_in: 5000000 } : url.includes('external_games') ? [{ uid: '620', game: { collections: series } }, { uid: '7', game: {} }] : [{ id: 5, version_parent: { collections: series } }]);
+  const get = (ids) => worker.fetch(new Request(`https://w.example/series?ids=${ids}`, { headers: { Origin: 'https://a.example' } }), { TWITCH_ID: 'i', TWITCH_SECRET: 's', ORIGINS: 'https://a.example' });
+  assert.deepEqual(await (await get('620,7,-5')).json(), [[620, ['Portal'], ['Portal', 'Portal 2']], [-5, ['Portal'], ['Portal', 'Portal 2']]]);
+  assert.equal((await get('x%3By')).status, 400);
+});
+
+test('время вышло после промаха: это промах, а не молчание', async (t) => {
+  const { client, room } = await setup(t, { solo: true });
+  const a = client('anna');
+  a.send({ type: 'settings', source: 'hits' });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  a.send({ type: 'answer', n: 1, text: 'Tetris' });
+  room.reveal();
+  const m = await a.until((s) => s.phase === 'reveal');
+  assert.equal(m.players[0].stats.marks[0], 'wrong');
+  assert.equal(m.round.mine, 'Tetris');
 });
 
 test('вошедший посреди игры получает подсказки', async (t) => {
