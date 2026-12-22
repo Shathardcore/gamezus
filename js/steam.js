@@ -2,7 +2,7 @@
 import { API } from './config.js';
 
 const BATCH = 50;
-const WORLD_PAGES = [0, 1, 2, 3, 4];
+const WORLD_PAGES = [0, 1, 2, 3, 4]; // после смены списка увеличь list в запросе: браузер помнит ответ сутки
 const PROFILE = 'https://steamcommunity.com/openid/id/';
 
 export class SteamError extends Error {}
@@ -62,7 +62,7 @@ const clues = new Map();
 let world;
 /** Известные игры всех платформ из IGDB. Хватит и части страниц, если какая-то не загрузилась. */
 function loadWorld() {
-  world ??= Promise.allSettled(WORLD_PAGES.map((page) => ask('world', { page }))).then((pages) => {
+  world ??= Promise.allSettled(WORLD_PAGES.map((page) => ask('world', { page, list: 2 }))).then((pages) => {
     const list = pages.flatMap((p) => p.value ?? []);
     if (pages.some((p) => p.reason)) world = null;
     if (!list.length) throw new SteamError('steamDown');
