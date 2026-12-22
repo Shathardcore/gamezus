@@ -86,5 +86,11 @@ const INKS = { k: '#22283a', s: '#8db4d3', y: '#e6c48c', m: '#7a659f', g: '#9cc2
 
 export const modeIcon = (mode) => pixelSvg(ICONS[mode], INKS);
 
+const CHECK = ['......k', '.....kk', 'k...kk.', 'kk.kk..', '.kkk...', '..k....'];
+const DOTS = ['.......', '.......', 'k..k..k', '.......', '.......', '.......'];
+
+/** Отметка на аватарке: галочка у закончивших раунд, многоточие у тех, кто думает. */
+export const stateSvg = (done) => pixelSvg(done ? CHECK : DOTS, done ? { k: '#262d42' } : { k: '#ebe5d6' }, [1, 1]);
+
 /** Сердечко здоровья, полное или потерянное. */
 export const heartSvg = (full) => pixelSvg(HEART, full ? { k: '#1d2233', r: '#e07f86', w: '#f6cfc9' } : { k: '#1d2233', r: '#414b69', w: '#414b69' });

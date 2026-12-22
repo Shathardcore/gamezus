@@ -4,7 +4,7 @@ import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo } from './net.js';
 import { createScene } from './scene.js';
-import { SPRITE_COUNT, heartSvg, logoSvg, modeIcon, spriteSvg } from './sprites.js';
+import { SPRITE_COUNT, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
 
 const app = document.getElementById('app');
@@ -550,14 +550,33 @@ const heartRow = (p, total) => el('span.hearts', { role: 'img', 'aria-label': t(
   Array.from({ length: total }, (_, i) => drawing(p.hurt && i === p.hearts ? 'i.lost' : 'i', heartSvg(i < p.hearts))),
   el('b', { 'aria-hidden': 'true' }, String(p.hearts)));
 
+const COLUMNS = { 3: [3, 3], 4: [4, 4], 5: [5, 3], 6: [6, 3], 7: [4, 4], 8: [4, 4] }; // участников: столбцов на компьютере и на телефоне
+let strip = []; // порядок участников в полосе
+
+/**
+ * Участники по местам: больше сердечек, потом очки, выбывшие в конце. Пока показывается ответ, порядок прежний:
+ * сердечки тают на своих местах. Двое всегда стоят в своих углах.
+ */
+function lineUp() {
+  const all = fighters();
+  if (all.length < 3) return all;
+  if (state.phase !== 'reveal' || all.some((p) => !strip.includes(p.id))) strip = [...all].sort((a, b) => a.place - b.place).map((p) => p.id);
+  return all.sort((a, b) => strip.indexOf(a.id) - strip.indexOf(b.id));
+}
+
 /** Участники и их сердечки над кадром, как полоски здоровья в файтинге. Двое стоят лицом к лицу. */
 function versus() {
-  const all = fighters();
-  return el(all.length > 2 ? 'div.versus.many' : 'div.versus', all.map((p) => {
-    const chip = el('div.fighter', avatar(p),
-      el('span.nick', { title: p.name }, p.name),
+  const all = lineUp();
+  let [wide, narrow] = COLUMNS[all.length] ?? [4, 4];
+  if (wide === 6 && state.settings.hearts > 5) wide = 3; // семь сердечек в узкий столбец не влезают
+  return el(all.length > 2 ? 'div.versus.many' : 'div.versus', { style: `--wide:${wide};--narrow:${narrow}` }, all.map((p) => {
+    const answering = state.phase === 'play' && p.online && p.hearts > 0;
+    const about = t(p.answered ? 'answered' : 'thinking');
+    const chip = el('div.fighter',
+      el('span.face', avatar(p), answering && drawing(p.answered ? 'i.badge.done' : 'i.badge', stateSvg(p.answered)), answering && el('span.sr', about)),
+      el('span.nick', { title: answering ? `${p.name}: ${about}` : p.name }, p.name),
       heartRow(p, state.settings.hearts));
-    chip.classList.toggle('done', state.phase === 'play' && p.answered);
+    chip.classList.toggle('me', p.id === state.me);
     chip.classList.toggle('off', !p.online || (!p.hearts && !p.hurt));
     return chip;
   }));
