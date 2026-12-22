@@ -91,6 +91,7 @@ export function host({ id, name, snap = null }, on) {
     if (room && !closed) on.save(room.snapshot());
   };
   const own = (msg) => {
+    if (closed) return; // уходящие гости ещё меняют комнату, но ведущий уже на главной
     hear(on)(msg);
     saving ??= setTimeout(save, SAVE_MS);
   };
@@ -237,7 +238,7 @@ export function guest({ id, name, code, back = false }, on) {
       });
       candidate.on('close', () => conn === candidate && fail(t('hostLeft')));
       candidate.on('data', (msg) => {
-        if (over || conn !== candidate) return;
+        if (over || closed || conn !== candidate) return;
         if (msg.type === 'hello') greeted = msg.v === VERSION;
         else if (msg.type === 'error') finish(t(msg.key === 'oldVersion' ? 'oldVersion' : 'roomFull'));
         else if (msg.type === 'closed') finish(t('roomClosed'));
