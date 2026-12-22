@@ -2,8 +2,9 @@ import { MODES, ROUNDS, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo } from './net.js';
-import { SPRITE_COUNT, spriteSvg } from './sprites.js';
-import { SteamError, connected, fetchLibrary, loadHits, loggedInId, loginUrl } from './steam.js';
+import { createScene } from './scene.js';
+import { SPRITE_COUNT, logoSvg, modeIcon, spriteSvg } from './sprites.js';
+import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
@@ -105,6 +106,8 @@ function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 
 function leave(text) {
+  document.querySelector('dialog')?.close();
+  if (state?.isHost) setHash(''); // комната ведущего закрывается вместе с ним
   link?.close();
   link = null;
   state = null;
@@ -149,39 +152,45 @@ function soundSwitch() {
   } }, t('sound'));
 }
 
-/** Штрихкод из знаков кода комнаты: у каждого выпуска журнала свой. */
-function barcode(code) {
-  const bars = el('span.bars', { 'aria-hidden': 'true' });
-  for (const c of `*${code}*`) {
-    const bits = (c.charCodeAt(0) * 37).toString(2).padStart(12, '1').slice(-9);
-    for (const b of bits) bars.append(el(b === '1' ? 'i.wide' : 'i'));
-  }
-  return bars;
+/** Рисунок из sprites.js. Внутри только наши точки, чужого текста там нет. */
+function drawing(spec, svg) {
+  const node = el(spec, { 'aria-hidden': 'true' });
+  node.innerHTML = svg;
+  return node;
 }
 
-let coverShot = null; // {url, name}: кадр на обложке, один на весь визит
-const coverPicture = el('div.backdrop', { 'aria-hidden': 'true' });
-loadHits().then((hits) => {
-  const game = hits[Math.floor(Math.random() * hits.length)];
-  const image = new Image();
-  image.onload = () => {
-    coverShot = { url: image.src, name: game.name };
-    coverPicture.replaceChildren(image);
-    coverPicture.classList.add('ready');
-    app.querySelector('.credit')?.replaceChildren(game.name);
-  };
-  image.alt = '';
-  image.src = game.shots[0];
-}).catch(() => {}); // останется растровый фон
+function logo() {
+  const button = el('button.logo', { type: 'button', 'aria-label': `Gamezus, ${t('toHome').toLowerCase()}`, onclick: goHome });
+  button.innerHTML = logoSvg();
+  return button;
+}
+
+/** Логотип ведёт на главную. Идущую игру или комнату с гостями случайный клик не обрывает: сначала вопрос. */
+function goHome() {
+  const crowd = state?.isHost && state.players.length > 1;
+  if (!state || (!crowd && ['lobby', 'final'].includes(state.phase))) {
+    leave();
+    return;
+  }
+  const box = el('dialog', { 'aria-labelledby': 'quit', onclose: () => box.remove() },
+    el('p.big', { id: 'quit' }, t('quit')),
+    el('p', t(crowd ? 'quitHost' : state.solo ? 'quitSolo' : 'quitGuest', { code: state.code })),
+    el('div.row',
+      el('button.btn', { type: 'button', onclick: () => box.close() }, t('stay')),
+      el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome'))));
+  document.body.append(box);
+  box.showModal();
+}
+
+const backdrop = el('div.backdrop', { 'aria-hidden': 'true' }, createScene());
 
 function cover(...content) {
   clearInterval(ticker);
   app.className = 'cover';
   app.replaceChildren(
-    coverPicture,
-    el('header.masthead', el('div.strip', el('span', t('issue')), langSwitch()), el('h1.logo', 'GAMEZUS')),
-    el('section.sheet', el('p.lead', t('lead')), content),
-    el('p.credit', coverShot?.name));
+    backdrop,
+    el('header.masthead', el('div.strip', el('span', t('issue')), langSwitch()), el('h1', logo())),
+    el('section.sheet', el('p.lead', t('lead')), content));
 }
 
 const legal = () => el('p.legal', t('privacy'), ' ', t('legal'));
@@ -302,7 +311,7 @@ function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
-    el('span.logo', 'GAMEZUS'),
+    logo(),
     inGame ? el('span.pageno', el('span.sr', t('roundOf', { n, total: state.settings.rounds })), el('b', { 'aria-hidden': 'true' }, String(n)), el('span', { 'aria-hidden': 'true' }, `/${state.settings.rounds}`)) : langSwitch(),
     inGame && el('span.modename', modeName()),
     soundSwitch());
@@ -348,12 +357,12 @@ function lobby(fresh) {
       el('p.notice', { role: 'alert', 'data-notice': '' }),
       state.solo
         ? el('section.invite', el('p.big', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
-        : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code), barcode(state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.link', { type: 'button', onclick: () => leave() }, t('logout'))),
+        : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.link', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
-            el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('i', { 'aria-hidden': 'true' }), el('b', t(id)), el('span', t(`${id}About`))))),
+            el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b', t(id)), el('span', t(`${id}About`))))),
           el('button.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('hard')), t('hardAbout'))),
           settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
           settingRow('rounds', ROUNDS, t('rounds')),
@@ -638,7 +647,7 @@ const playedList = () => el('section.played', el('h2', t('played')), el('ol', st
 
 // Цифры 1–8 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
 addEventListener('keydown', (e) => {
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog')) return;
   if (e.key === 'Enter' && state?.solo && state.phase === 'reveal' && !e.target.closest?.('button, a')) nextRound();
   if (state?.phase === 'play' && /^[1-8]$/.test(e.key)) app.querySelectorAll('.answer')[Number(e.key) - 1]?.click();
 });
