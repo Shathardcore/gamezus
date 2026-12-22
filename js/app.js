@@ -703,8 +703,8 @@ function saidList() {
     return el(`li.answer.${mark(p)}`, !state.solo && avatar(p),
       el('span.text',
         !state.solo && el('span.nick', { title: p.name }, p.name),
-        p.said.length ? el('b', p.said.at(-1)) : el('b.silent', t('gaveUp')),
-        before.length > 0 && el('small', el('span.sr', t('earlier', { list: before.join(', ') })), before.map((text) => el('s', { 'aria-hidden': 'true' }, text)))),
+        p.said.length ? el('b', { title: p.said.at(-1) }, p.said.at(-1)) : el('b.silent', t('gaveUp')),
+        before.length > 0 && el('small', { title: before.join(', ') }, el('span.sr', t('earlier', { list: before.join(', ') })), before.map((text) => el('s', { 'aria-hidden': 'true' }, text)))),
       p.hurt && el('span.loss', drawing('i', heartSvg(false)), p.hearts ? '−1' : t('out')));
   }));
 }

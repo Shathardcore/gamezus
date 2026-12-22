@@ -206,15 +206,18 @@ button.answer:active:not(:disabled) { transform: translateY(var(--dot)); }
 .nohints:empty { display: none; }
 .sent { padding: 14px; background: var(--panel); font-weight: 600; overflow-wrap: anywhere; }
 .said { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.said .answer { min-height: 54px; }
-.said .answer { background: var(--panel); color: var(--text); }
+/* Все карточки одной высоты, аватарка квадратная: длинное название обрезается, целиком оно во всплывающей подписи. */
+.said .answer { --tall: 72px; height: var(--tall); background: var(--panel); color: var(--text); }
 .said .answer.right { background: var(--green); color: #fff; }
-.said .answer > .ava { align-self: stretch; width: 58px; height: auto; min-height: 58px; }
-.said .text { gap: 1px; }
+.said .answer > .ava { width: var(--tall); height: var(--tall); }
+.said .text { gap: 1px; padding: 0; line-height: 1.2; }
+.said .text b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.said .text:has(small) b { -webkit-line-clamp: 1; }
 .said .nick { font-size: .85rem; color: var(--soft); }
 .said .right .nick { color: #dcebdc; }
 .said .text .silent { font-weight: 400; color: var(--soft); }
-.said small { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--soft); }
+.said small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+.said small s + s { margin-left: 12px; }
 .said .answer:not(:has(.ava)) { padding-left: 16px; }
 .loss { flex: none; display: flex; align-items: center; gap: 6px; color: var(--rose-lit); font-weight: 600; }
 .loss i { width: 22px; line-height: 0; }
@@ -331,7 +334,9 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .game { padding: 12px 14px; gap: 8px 14px; }
   .game .title { font-size: 1.1rem; }
   .owners { flex-direction: column; }
-  .said .answer > .ava { width: 50px; min-height: 50px; }
+  .said .answer { --tall: 60px; height: auto; min-height: var(--tall); }
+  .said .text { padding: 5px 0; }
+  .said .text:has(small) b { -webkit-line-clamp: 2; }
   .versus { gap: 12px; }
   .fighter, .fighter:last-child { gap: 2px 8px; }
   .fighter { grid-template-columns: 40px minmax(0, 1fr); }
@@ -375,6 +380,9 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .photo { grid-row: 1 / 4; margin: 0; }
   .answers, .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .answer { min-height: 46px; }
+  .said .answer { --tall: 60px; height: auto; min-height: var(--tall); }
+  .said .text { padding: 5px 0; }
+  .said .text:has(small) b { -webkit-line-clamp: 2; }
   .outcome { gap: 8px 14px; }
   .game { grid-template-columns: minmax(0, 1fr); padding: 10px 14px; gap: 4px; }
   .game .title { font-size: 1.1rem; }
