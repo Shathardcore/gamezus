@@ -47,6 +47,8 @@ const TEXT = {
   roomFailed: ['Комната не создалась. Проверь интернет.', 'Кімната не створилась. Перевір інтернет.', 'Could not create a room. Check your connection.'],
   hostUnreachable: ['Не получилось соединиться. Попробуй другую сеть.', 'Не вдалося зʼєднатися. Спробуй іншу мережу.', 'Could not connect. Try another network.'],
   oldVersion: ['Версии игры разные. Обновите страницу.', 'Версії гри різні. Оновіть сторінку.', 'Game versions differ. Reload the page.'],
+  install: ['Установить приложение', 'Встановити застосунок', 'Install app'],
+  installSteps: ['Нажми «Поделиться», затем «На экран „Домой“»', 'Натисни «Поширити», потім «На початковий екран»', 'Tap Share, then Add to Home Screen'],
   roomClosed: ['Ведущий закрыл комнату', 'Ведучий закрив кімнату', 'The host closed the room'],
   backToRoom: ['Вернуться в комнату {code}', 'Повернутися в кімнату {code}', 'Return to room {code}'],
   roomNotFound: ['Комната не найдена. Проверь код.', 'Кімнату не знайдено. Перевір код.', 'Room not found. Check the code.'],

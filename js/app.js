@@ -275,6 +275,37 @@ function cover(...content) {
     el('section.sheet', el('p.lead', t('lead')), content));
 }
 
+// Установка приложением: Chrome и Edge присылают событие, на iPhone это делают через меню «Поделиться».
+let installEvent = null;
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvent = e;
+  app.querySelector('[data-install]')?.replaceWith(installHint());
+});
+addEventListener('appinstalled', () => {
+  installEvent = null;
+  app.querySelector('[data-install]')?.replaceWith(installHint());
+});
+
+function installHint() {
+  const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !isApple) });
+  if (box.hidden) return box;
+  const steps = el('p.notice', { hidden: true }, t('installSteps'));
+  box.append(el('button.btn.quiet.small', { type: 'button', onclick: async () => {
+    if (!installEvent) {
+      steps.hidden = !steps.hidden;
+      return;
+    }
+    installEvent.prompt();
+    await installEvent.userChoice;
+    installEvent = null; // одно событие работает один раз
+    box.replaceWith(installHint());
+  } }, t('install')), steps);
+  return box;
+}
+
 const legal = () => el('p.legal', t('privacy'), ' ', t('legal'));
 
 function loginScreen(error) {
@@ -299,7 +330,7 @@ function loginScreen(error) {
       connectProfile(profile.value.trim());
     } }, el('label.field', t('profileLink'), profile), el('button.btn.quiet', { type: 'submit' }, t('connect'))),
     guestButton('button.link'),
-    legal());
+    installHint(), legal());
 }
 
 const LIBRARY_AGE = 24 * 60 * 60 * 1000;
@@ -405,7 +436,8 @@ function home() {
     library ? el('p.row.small', el('span', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
       el('button.link', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
       el('button.link', { type: 'button', onclick: forget }, t('logout')))
-      : connected() && el('button.link', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')));
+      : connected() && el('button.link', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')),
+    installHint());
 }
 
 // ---------- комната ----------
