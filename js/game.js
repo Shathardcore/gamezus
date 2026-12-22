@@ -17,6 +17,11 @@ const MAX_GAMES = 5000;
 const MIN_GAMES = 4;
 const MIN_OWNERS = 3; // вдвоём «Кто наиграл больше» и «У кого больше ачивок» решаются без догадок
 const CLUES = 3; // ачивок на раунд
+export const PACES = ['rounds', 'endless', 'calm']; // игра одному: по раундам, на время до трёх потерь, без таймера с подсказкой за ошибку
+export const ARTS = ['mix', 'shots', 'covers']; // что показывать в игре без таймера
+export const CALM_TRIES = 4; // и попыток, и ступеней подсказки
+const CALM_POINTS = [100, 75, 50, 25]; // без таймера очки зависят от попытки
+export const TILES = 12; // на столько кусочков делится картинка, 4 на 3
 const PROBE = 150; // у скольких игр за раз спрашиваем открытые ачивки
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
@@ -71,7 +76,7 @@ export class Room {
     Object.assign(this, { code, details, loadMs, revealMs, holdMs, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, rounds: 10, hearts: 3, seconds: 30 };
+    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, calm: false, art: 'mix', rounds: 10, hearts: 3, seconds: 30 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -208,7 +213,11 @@ export class Room {
         if (SOURCES.includes(msg.source)) this.settings.source = msg.source;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
-        if (typeof msg.endless === 'boolean' && this.solo) this.settings.endless = msg.endless;
+        if (PACES.includes(msg.pace) && this.solo) {
+          this.settings.calm = msg.pace === 'calm';
+          this.settings.endless = msg.pace !== 'rounds'; // без таймера играют тоже до трёх потерь
+        }
+        if (ARTS.includes(msg.art)) this.settings.art = msg.art;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
@@ -353,14 +362,15 @@ export class Room {
 
   /** Как take, но только игры, у которых есть понятные ачивки, не выдающие название. */
   async takeWithClues(pool, famous, count, ahead = []) {
+    const needed = this.settings.calm ? CALM_TRIES : CLUES;
     const chosen = [];
     for (let tries = 0; tries < 4 && chosen.length < count; tries++) {
       const batch = await this.take(pool, famous, Math.ceil((count - chosen.length) * 1.5), [...ahead, ...chosen]);
       const awards = await this.details.awards(batch.map((g) => g.id));
       for (const g of batch) {
         const clues = (awards.get(g.id) ?? []).filter(([, texts]) => !texts.flat().some((text) => givesAway(text, g.name)));
-        if (clues.length < CLUES || chosen.some((c) => c.id === g.id)) continue;
-        if (chosen.length < count) chosen.push({ ...g, clues: shuffle(clues).slice(0, CLUES) });
+        if (clues.length < needed || chosen.some((c) => c.id === g.id)) continue;
+        if (chosen.length < count) chosen.push({ ...g, clues: shuffle(clues).slice(0, needed) });
         else this.used.delete(g.id); // пригодится в следующей игре
       }
     }
@@ -435,8 +445,9 @@ export class Room {
   }
 
   pictureRound(game) {
-    const image = this.settings.mode === 'pixels' ? game.cover : game.shots[randomInt(game.shots.length)];
-    return this.makeRound(game, image);
+    const { mode, calm, art } = this.settings;
+    const cover = calm ? art === 'covers' || (art === 'mix' && Math.random() < 0.5) : mode === 'pixels';
+    return this.makeRound(game, cover ? game.cover : game.shots[randomInt(game.shots.length)], { cover });
   }
 
   hoursRound(game) {
@@ -464,7 +475,7 @@ export class Room {
   }
 
   /** options, correct и values есть только там, где угадывают игрока: в остальных режимах название вводят. */
-  makeRound(game, image, { options = null, correct = null, values = null, total = null, clues = null } = {}) {
+  makeRound(game, image, { options = null, correct = null, values = null, total = null, clues = null, cover = false } = {}) {
     const owners = [...game.owners].sort((a, b) => b.minutes - a.minutes).map((o) => ({ id: this.players.get(o.id)?.publicId, name: this.players.get(o.id)?.name, minutes: o.minutes }));
     return {
       answer: { id: game.id, title: game.name, cover: game.cover, url: game.url ?? null },
@@ -476,6 +487,8 @@ export class Room {
       values,
       total,
       clues,
+      cover,
+      tiles: this.settings.calm ? shuffle([...Array(TILES).keys()]) : null, // в каком порядке открываются кусочки
       ready: new Set(),
       answers: new Map(), // окончательные ответы
       misses: new Map(), // id: неверные попытки ввода
@@ -528,7 +541,8 @@ export class Room {
     if (this.phase !== 'loading' || !this.round) return;
     this.phase = 'play';
     this.startedAt = Date.now() - this.elapsed;
-    this.after(this.settings.seconds * 1000 - this.elapsed, () => this.reveal());
+    if (!this.settings.calm) this.after(this.settings.seconds * 1000 - this.elapsed, () => this.reveal());
+    else clearTimeout(this.timer);
     this.elapsed = 0;
     this.broadcast();
     this.checkAnswers(); // после возвращения ведущего все уже могли ответить
@@ -539,6 +553,10 @@ export class Room {
     if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id) || !this.plays(p)) return;
     const { options, correct, answer } = this.round;
     const earlier = this.round.misses.get(p.id) ?? [];
+    if (this.settings.calm) {
+      this.calmAnswer(p, text, skip === true, earlier);
+      return;
+    }
     if (skip === true && !options) { // «Не знаю»: остальным незачем ждать
       this.round.answers.set(p.id, { said: earlier.at(-1)?.said ?? null, right: false, ms: Date.now() - this.startedAt, points: 0 });
       this.broadcast();
@@ -567,6 +585,28 @@ export class Room {
     this.checkAnswers();
   }
 
+  /** Без таймера: промах или просьба о подсказке тратит попытку и открывает картинку дальше. */
+  calmAnswer(p, text, skip, earlier) {
+    if (!skip && (typeof text !== 'string' || !text.trim())) return;
+    const { answers, misses, answer } = this.round;
+    const said = skip ? null : text.trim().slice(0, 150);
+    const strict = !this.settings.hard;
+    const right = !skip && isRight(said, answer.title, { strict, names: this.names });
+    if (!skip && !right && earlier.some((m) => m.said !== null && canon(m.said) === canon(said))) return; // повтор попытку не тратит
+    const result = { said, right, ms: Date.now() - this.startedAt, points: right ? CALM_POINTS[earlier.length] : 0 };
+    if (!right) {
+      const list = [...earlier, { ...result, series: skip ? null : sameSeries(said, this.series.get(answer.id), strict) }];
+      misses.set(p.id, list);
+      if (list.length < CALM_TRIES) {
+        p.send?.(this.view(p));
+        return;
+      }
+      result.said = list.findLast((m) => m.said !== null)?.said ?? null;
+    }
+    answers.set(p.id, result);
+    this.checkAnswers();
+  }
+
   checkAnswers() {
     if (this.phase !== 'play') return;
     const awaited = this.awaited().filter((p) => this.plays(p));
@@ -584,7 +624,7 @@ export class Room {
     const after = this.places();
     for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
     this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
-    this.after(this.revealMs, () => this.nextRound());
+    if (!this.settings.calm) this.after(this.revealMs, () => this.nextRound()); // без таймера дальше ведёт сам игрок
     this.broadcast();
   }
 
@@ -675,15 +715,17 @@ export class Room {
         kind: this.settings.mode,
         focus: r.focus,
         clues: r.clues,
+        cover: r.cover,
+        tiles: r.tiles,
         // Когда угадывают игрока, сама игра видна сразу.
         about: rivalry && this.phase !== 'loading' ? r.answer : null,
         options: this.phase === 'loading' ? null : r.options,
         mine: r.answers.get(p.id)?.said ?? null,
         done: r.answers.has(p.id),
         misses: (r.misses.get(p.id) ?? []).map((m) => ({ text: m.said, series: m.series })),
-        triesLeft: TRIES - (r.misses.get(p.id)?.length ?? 0),
+        triesLeft: (this.settings.calm ? CALM_TRIES : TRIES) - (r.misses.get(p.id)?.length ?? 0),
         right: open ? (r.answers.get(p.id)?.right ?? false) : null,
-        leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
+        leftMs: this.phase === 'play' && !this.settings.calm ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,
         answer: open ? r.answer : null,
         values: open ? r.values : null,

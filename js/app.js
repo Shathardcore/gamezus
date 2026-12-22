@@ -1,4 +1,4 @@
-import { HEARTS, isRivalry, MODES, ROUNDS, SOLO_MODES, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
+import { ARTS, CALM_TRIES, HEARTS, isRivalry, MODES, PACES, ROUNDS, TILES, SOLO_MODES, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
 import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
@@ -12,6 +12,11 @@ const lostBox = document.getElementById('lost');
 const toastBox = document.getElementById('toast');
 const PIXELS = [18, 22, 26, 31, 36, 41, 46]; // ширина обложки в пикселях на каждом шаге «Проявки»: силуэт виден сразу, название читается к концу
 const ZOOM = 7;
+// Игра без таймера: что видно на каждой из четырёх попыток.
+const CALM_ZOOM = [8, 5, 3, 1.7];
+const CALM_PIXELS = { cover: [16, 24, 34, 48], shot: [22, 36, 56, 84] };
+const CALM_TILES = [1, 3, 5, 8]; // открытых кусочков
+const BLUR = 14; // ширина картинки, из которой растянут размытый фон
 
 // ---------- мелочи ----------
 
@@ -454,11 +459,15 @@ function home() {
 
 // ---------- комната ----------
 
-const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '') + (isDuel() ? `, ${t('duel').toLowerCase()}` : '') + (isEndless() ? `, ${t('endless').toLowerCase()}` : '');
+const modeText = (mode) => (isCalm() && mode === 'shot' ? 'tiles' : mode); // без таймера скриншот открывается по кусочкам
+const aboutText = (mode) => (isCalm() ? `${modeText(mode)}Calm` : `${mode}About`);
+const pace = () => (isCalm() ? 'calm' : isEndless() ? 'endless' : 'rounds');
+const modeName = () => t(modeText(state.settings.mode)) + (isHard() ? `, ${t('hard').toLowerCase()}` : '') + (isDuel() ? `, ${t('duel').toLowerCase()}` : '') + (isEndless() ? `, ${t(pace()).toLowerCase()}` : '');
 const isHard = () => state.settings.hard && !isRivalry(state.settings.mode);
 
 const isDuel = () => state.settings.duel;
 const isEndless = () => state.settings.endless; // только в игре одному
+const isCalm = () => state.settings.calm; // без таймера, тоже только одному
 const fighters = () => state.players.filter((p) => p.hearts !== null);
 /** Я не отвечаю в этом раунде: выбыл раньше или вошёл посреди дуэли. */
 const amWatching = () => {
@@ -521,12 +530,14 @@ function lobby(fresh) {
         : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.link', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
+          state.solo && el('div.paces', el('h2', t('howToPlay')), segment('pace', PACES, t), el('p', { 'data-pace': '' })),
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
-            el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b', t(id)), el('span', t(`${id}About`))))),
-          el('div.toggles', (state.solo ? ['hard', 'endless'] : ['hard', 'duel']).map((id) =>
+            el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b'), el('span')))),
+          el('div.toggles', (state.solo ? ['hard'] : ['hard', 'duel']).map((id) =>
             el(`button.toggle.${id}`, { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', [id]: !state.settings[id] }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(id)), t(`${id}About`))))),
           settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
+          settingRow('art', ARTS, t('pictures'), t),
           settingRow('rounds', ROUNDS, t('rounds')),
           settingRow('hearts', HEARTS, t('hearts')),
           settingRow('seconds', SECONDS, t('secondsToAnswer')),
@@ -540,14 +551,20 @@ function lobby(fresh) {
   const rivalry = isRivalry(state.settings.mode);
   for (const b of app.querySelectorAll('[data-set]')) {
     const only = b.dataset.set === 'source' && rivalry; // сравнивать можно только игры из библиотек
-    b.setAttribute('aria-pressed', String((only ? 'ours' : String(state.settings[b.dataset.set])) === b.dataset.value));
+    b.setAttribute('aria-pressed', String((only ? 'ours' : String(b.dataset.set === 'pace' ? pace() : state.settings[b.dataset.set])) === b.dataset.value));
     b.disabled = !state.isHost || only;
   }
   $('[data-set=rounds]').closest('.pick').hidden = isDuel() || isEndless();
   $('[data-set=hearts]').closest('.pick').hidden = !isDuel();
   $('.duel')?.setAttribute('aria-checked', String(isDuel()));
   if ($('.duel')) $('.duel').disabled = !state.isHost;
-  $('.endless')?.setAttribute('aria-checked', String(isEndless()));
+  for (const b of app.querySelectorAll('.mode')) {
+    b.children[1].textContent = t(modeText(b.dataset.value));
+    b.children[2].textContent = t(aboutText(b.dataset.value));
+  }
+  if (state.solo) $('[data-pace]').textContent = t(`${pace()}About`);
+  $('[data-set=seconds]').closest('.pick').hidden = isCalm();
+  $('[data-set=art]').closest('.pick').hidden = !isCalm() || state.settings.mode === 'clues';
   $('.hard').setAttribute('aria-checked', String(isHard()));
   $('.hard').disabled = !state.isHost || rivalry;
   $('[data-start]').hidden = !state.isHost;
@@ -556,7 +573,7 @@ function lobby(fresh) {
   if (state.solo) {
     $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
       const best = record(mode);
-      return el('li', el('span.who', t(mode)), el(best ? 'b' : 'span', best ? String(best) : t('notYet')));
+      return el('li', el('span.who', t(modeText(mode))), el(best ? 'b' : 'span', best ? String(best) : t('notYet')));
     }));
     return;
   }
@@ -567,7 +584,7 @@ function lobby(fresh) {
 }
 
 // Рекорды одиночной игры (records2: с вводом названий) свои для каждого набора настроек.
-const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds].join(':');
+const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', ...(isCalm() ? ['calm', mode === 'clues' ? '' : state.settings.art] : [isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds])].join(':');
 const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 function saveRecord() {
   const { mode } = state.settings;
@@ -600,7 +617,7 @@ if (globalThis.visualViewport) {
   fitKeyboard();
 }
 app.addEventListener('focusin', (e) => {
-  if (!e.target.closest('.guess') || !matchMedia('(pointer: coarse)').matches) return;
+  if (!e.target.matches('.guess input') || !matchMedia('(pointer: coarse)').matches) return;
   app.classList.add('typing');
   scrollTo(0, 0);
 });
@@ -642,6 +659,14 @@ function clueBoard(r) {
     };
   });
   const box = el('div.frame.clues', rows.flatMap(({ open, closed }) => [open, closed]));
+  if (isCalm()) {
+    box.step = (misses) => rows.forEach(({ open, closed }, i) => {
+      open.hidden = i > misses;
+      closed.hidden = !open.hidden;
+      closed.lastChild.textContent = i === misses + 1 ? t('clueOnMiss') : '';
+    });
+    return box;
+  }
   box.update = () => {
     const passed = total - Math.max(0, end - performance.now());
     const next = CLUE_TIMES.findIndex((at) => at * total > passed);
@@ -654,6 +679,51 @@ function clueBoard(r) {
   };
   box.update();
   return box;
+}
+
+/** Рисует картинку на холсте шириной width. Маленький холст даёт пиксели, растянутый со сглаживанием размытие. */
+function shrink(canvas, image, width) {
+  canvas.width = width;
+  canvas.height = Math.max(1, Math.round((width * image.naturalHeight) / image.naturalWidth));
+  const pen = canvas.getContext('2d');
+  pen.imageSmoothingQuality = 'high';
+  pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+}
+
+/** Кусочки: вся картинка размыта, tiles.slice(0, count) показаны как есть. */
+function drawTiles(canvas, image, open) {
+  const small = document.createElement('canvas');
+  shrink(small, image, BLUR);
+  const { naturalWidth: w, naturalHeight: h } = image;
+  canvas.width = w;
+  canvas.height = h;
+  const pen = canvas.getContext('2d');
+  pen.imageSmoothingQuality = 'high';
+  pen.drawImage(small, 0, 0, w, h);
+  const [cols, rows] = w >= h ? [4, TILES / 4] : [3, TILES / 3];
+  for (const i of open) {
+    const place = [(i % cols) * (w / cols), Math.floor(i / cols) * (h / rows), w / cols, h / rows];
+    pen.drawImage(image, ...place, ...place);
+  }
+}
+
+/** Игра без таймера: картинка открывается дальше с каждым промахом. */
+function calmPicture(box, r, image) {
+  if (r.kind === 'zoom') {
+    image.style.transformOrigin = `${r.focus[0]}% ${r.focus[1]}%`;
+    box.step = (misses) => (image.style.transform = `scale(${CALM_ZOOM[misses]})`);
+    return;
+  }
+  const canvas = el('canvas');
+  canvas.classList.toggle('smooth', r.kind === 'shot');
+  image.replaceWith(canvas);
+  let shown = -1;
+  box.step = (misses) => {
+    if (misses === shown || !image.naturalWidth) return;
+    shown = misses;
+    if (r.kind === 'pixels') shrink(canvas, image, CALM_PIXELS[r.cover ? 'cover' : 'shot'][misses]);
+    else drawTiles(canvas, image, r.tiles.slice(0, CALM_TILES[misses]));
+  };
 }
 
 function frame(r, playing) {
@@ -669,6 +739,11 @@ function frame(r, playing) {
   image.style = '';
   const total = state.settings.seconds * 1000;
   if (!playing) return box;
+  if (isCalm()) {
+    calmPicture(box, r, image);
+    if (!image.naturalWidth) image.addEventListener('load', () => box.isConnected && box.step(state.round.misses.length), { once: true });
+    return box;
+  }
   if (r.kind === 'zoom') {
     image.style.transformOrigin = `${r.focus[0]}% ${r.focus[1]}%`;
     image.style.setProperty('--zoom', ZOOM);
@@ -685,11 +760,7 @@ function frame(r, playing) {
       const step = Math.min(PIXELS.length - 1, Math.floor(passed * PIXELS.length));
       if (step === shown || !image.naturalWidth) return;
       shown = step;
-      canvas.width = PIXELS[step];
-      canvas.height = Math.max(1, Math.round((PIXELS[step] * image.naturalHeight) / image.naturalWidth));
-      const pen = canvas.getContext('2d');
-      pen.imageSmoothingQuality = 'high';
-      pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+      shrink(canvas, image, PIXELS[step]);
     };
     box.update();
   }
@@ -802,7 +873,7 @@ function guessBox() {
     else input.removeAttribute('aria-activedescendant');
   };
   const update = () => {
-    const misses = state.round.misses.map((m) => m.text); // отвергнутое больше не предлагаем
+    const misses = state.round.misses.map((m) => m.text).filter(Boolean); // отвергнутое больше не предлагаем
     const found = hard ? [] : suggest(hints, input.value, 6 + misses.length).filter((name) => !misses.includes(name)).slice(0, 6);
     list.replaceChildren(...found.map((name, i) => el('li', { id: `hint${i}`, role: 'option', onclick: () => answer(name), onpointermove: () => i !== active && mark(i) }, name)));
     list.hidden = !found.length;
@@ -820,24 +891,37 @@ function guessBox() {
       mark((active + step + list.children.length) % list.children.length);
     });
   }
-  list.addEventListener('pointerdown', (e) => e.preventDefault()); // клавиатура телефона не прячется раньше нажатия
-  return el('form.guess', { onsubmit: (e) => {
+  // Кнопки не забирают фокус у поля: иначе клавиатура телефона прячется, экран сдвигается и нажатие пропадает.
+  const keepFocus = (e) => e.target !== input && e.preventDefault();
+  return el('form.guess', { onpointerdown: keepFocus, onmousedown: keepFocus, onsubmit: (e) => {
     e.preventDefault();
     const text = hard ? input.value.trim() : list.children[active]?.textContent;
     if (text) answer(text);
     else toast(t(hard ? 'typeFull' : 'pickHint'));
   } }, el('div.row', input, hard && el('button.btn', { type: 'submit' }, t('sendAnswer'))), !hard && list, !hard && none,
-  el('div.foot', el('ul.misses', { 'aria-live': 'polite' }), el('button.link', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, skip: true }) }, t('giveUp'))));
+  el('div.foot', el('ul.misses', { 'aria-live': 'polite' }), el('button.link', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, skip: true }) }, t(isCalm() ? 'openHint' : 'giveUp'))));
 }
 
 /** Показывает промахи и сколько попыток осталось. Поле остаётся в фокусе, чтобы сразу вводить дальше. */
 function showMisses({ misses, triesLeft }) {
   app.querySelector('[data-tries]').textContent = t('triesLeft', { n: triesLeft });
   const list = app.querySelector('.misses');
-  if (list.children.length === misses.length) return;
+  if (Number(list.dataset.count ?? 0) === misses.length) return;
+  list.dataset.count = misses.length;
+  if (isCalm()) {
+    app.querySelector('.frame').step?.(misses.length);
+    app.querySelectorAll('.steps i').forEach((i, at) => i.classList.toggle('used', at < misses.length));
+    if (triesLeft === 1) app.querySelector('.foot .link').textContent = t('giveUp'); // открывать больше нечего
+  }
   // Серию называем, только когда она точно известна.
-  list.replaceChildren(...misses.map(({ text, series }) => el('li', el('s', text), series !== null && el(series ? 'b.same' : 'span', t(series ? 'sameSeries' : 'otherSeries')))));
+  list.replaceChildren(...misses.filter((m) => m.text !== null).map(({ text, series }) => el('li', el('s', text), series !== null && el(series ? 'b.same' : 'span', t(series ? 'sameSeries' : 'otherSeries')))));
   const input = app.querySelector('.guess input');
+  if (misses.at(-1).text === null) { // попросил подсказку, это не ошибка
+    input.placeholder = t(isHard() ? 'typeFull' : 'typeName');
+    input.classList.remove('missed');
+    if (matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+    return;
+  }
   input.placeholder = t('missedTry', { n: triesLeft });
   input.classList.add('missed');
   sounds.wrong();
@@ -879,7 +963,7 @@ function round(fresh) {
     app.replaceChildren(bar(), el(stage(),
       isDuel() && versus(),
       el('div.main',
-        el('div.photo', box, playing && burst, playing && fuse),
+        el('div.photo', box, playing && !isCalm() && burst, playing && (isCalm() ? el('div.steps', { 'aria-hidden': 'true' }, Array.from({ length: CALM_TRIES }, () => el('i'))) : fuse)),
         el(playing ? 'div.caption' : 'div.outcome', { 'aria-live': 'polite' },
           playing ? [el('p.big', t({ hours: 'whoPlayed', trophies: 'whoUnlocked' }[r.kind] ?? 'whatGame')), !r.options && !amWatching() && el('p.tries', { 'data-tries': '' }), game && el('p', game.title)]
             : [el('p.big', verdict(r)), isDraw() && el('p.draw', t('lastHearts')), gameCard(game, r.owners)]),
@@ -888,6 +972,7 @@ function round(fresh) {
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((isEndless() ? state.players[0].hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'))),
       !isDuel() && el('aside.side', { 'data-board': '' })));
     if (playing) {
+      box.step?.(0);
       if (amWatching()) app.querySelector('.reply')?.append(el('p.sent', t(fighters().some((p) => p.id === state.me) ? 'youAreOut' : 'watching')));
       else if (!r.options && !r.done) {
         app.querySelector('.reply').append(guessBox());
@@ -900,8 +985,10 @@ function round(fresh) {
         burst.classList.toggle('hurry', left <= 5);
         box.update?.();
       };
-      update();
-      ticker = setInterval(update, 100);
+      if (!isCalm()) {
+        update();
+        ticker = setInterval(update, 100);
+      }
     } else {
       const right = r.right || (amWatching() && fighters().some((p) => p.stats.marks.at(-1) === 'right')); // зритель радуется за любого
       sounds[right ? 'right' : 'wrong']();

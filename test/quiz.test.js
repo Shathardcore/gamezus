@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isRivalry, MODES, Room, sanitizeAvatar, sanitizeGames } from '../js/game.js';
+import { isRivalry, MODES, Room, SOLO_MODES, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
@@ -194,7 +194,7 @@ test('дуэль кончается, даже если все угадывают
 test('бесконечная игра: три сердечка, пул идёт по кругу, на нуле итоги', async (t) => {
   const { client, room } = await setup(t, { solo: true });
   const a = client('anna', (m, c) => m.phase === 'play' && !m.round.done && c.send({ type: 'answer', n: m.n, ...(m.n > 60 ? { skip: true } : { text: room.round.answer.title }) }));
-  a.send({ type: 'settings', endless: true, source: 'hits', rounds: 5 });
+  a.send({ type: 'settings', pace: 'endless', source: 'hits', rounds: 5 });
   a.send({ type: 'start' });
   const end = await a.until((m) => m.phase === 'final');
   assert.equal(end.n, 63);
@@ -205,8 +205,38 @@ test('бесконечная игра: три сердечка, пул идёт 
   assert.ok(titles.every((title, i) => title !== titles[i + 1]), 'подряд одна и та же игра');
   const { client: crowd } = await setup(t);
   const b = crowd('boris');
-  b.send({ type: 'settings', endless: true });
+  b.send({ type: 'settings', pace: 'endless' });
   assert.equal((await b.until((m) => m.settings)).settings.endless, false);
+});
+
+for (const mode of SOLO_MODES) test(`без таймера: ${mode}`, async (t) => {
+  const { client, room } = await setup(t, { solo: true, revealMs: 5 });
+  const a = client('anna');
+  a.send({ type: 'settings', pace: 'calm', source: 'hits', mode });
+  a.send({ type: 'start' });
+  const first = await a.until((m) => m.phase === 'play');
+  assert.equal(first.round.triesLeft, 4);
+  assert.equal(first.round.clues?.length, mode === 'clues' ? 4 : undefined);
+  assert.equal(new Set(first.round.tiles).size, 12);
+  const wrong = a.names.filter((name) => name !== room.round.answer.title);
+  a.send({ type: 'answer', n: 1, text: wrong[0] });
+  a.send({ type: 'answer', n: 1, text: wrong[0] }); // повтор попытку не тратит
+  a.send({ type: 'answer', n: 1, skip: true }); // подсказка тратит
+  assert.equal((await a.until((m) => m.round?.misses.length === 2)).round.triesLeft, 2);
+  a.send({ type: 'answer', n: 1, text: room.round.answer.title });
+  const won = await a.until((m) => m.phase === 'reveal');
+  assert.equal(won.players[0].score, 50);
+  assert.equal(won.players[0].hearts, 3);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(room.phase, 'reveal'); // дальше только по кнопке
+  for (let n = 2; n <= 4; n++) {
+    a.send({ type: 'next', n: n - 1 });
+    await a.until((m) => m.phase === 'play' && m.n === n);
+    for (let i = 0; i < 4; i++) a.send({ type: 'answer', n, skip: true });
+    assert.equal((await a.until((m) => m.phase === 'reveal' && m.n === n)).players[0].hearts, 4 - n);
+  }
+  a.send({ type: 'next', n: 4 });
+  assert.equal((await a.until((m) => m.phase === 'final')).history.length, 4);
 });
 
 test('дуэли нужен соперник, вошедший посреди неё смотрит', async (t) => {
