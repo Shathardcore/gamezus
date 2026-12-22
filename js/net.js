@@ -12,6 +12,10 @@ const SILENT_MS = 15_000;
 const JOIN_MS = 15_000; // сколько ждать ведущего
 const NOT_FOUND_MS = 4000; // сервер знакомств комнату не знает: столько ещё ждём ответа по запасному пути
 const RELAY_AFTER_MS = 3000; // сколько есть у прямого соединения, прежде чем включится запасной путь
+const RETRY_MS = 180_000; // столько игрок пытается вернуться после обрыва
+const RETURN_MS = 30_000; // а столько после обновления страницы
+const GOODBYE_MS = 300; // прощание должно успеть уйти
+const SAVE_MS = 300;
 const VERSION = new URL(import.meta.url).searchParams.get('v') ?? '';
 // Серверы TURN из настроек PeerJS больше не существуют, поэтому свой список.
 const PEER_OPTIONS = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } };
@@ -41,18 +45,19 @@ function accept(room, conn, hostId) {
   let id = null;
   let gone = false;
   const send = (msg) => conn.open && conn.send(msg);
-  const bye = () => {
+  const end = (dropped) => {
     if (gone) return;
     gone = true;
-    if (id) room.leave(id, send);
+    if (id) room.leave(id, send, { dropped });
     conn.close();
   };
-  keepAlive(conn, bye);
-  conn.on('close', bye);
-  conn.on('error', bye);
+  const lost = () => end(true);
+  keepAlive(conn, lost);
+  conn.on('close', lost);
+  conn.on('error', lost);
   conn.on('data', (msg) => {
     if (gone || !msg || typeof msg !== 'object') return;
-    if (msg.type === 'bye') bye();
+    if (msg.type === 'bye') end(false);
     else if (id) room.handle(id, msg);
     else if (msg.type === 'join' && typeof msg.id === 'string' && /^[\w-]{16,64}$/.test(msg.id)) {
       if (msg.v !== VERSION) {
@@ -71,21 +76,39 @@ function accept(room, conn, hostId) {
 
 const hear = (on) => (msg) => (msg.type === 'names' ? on.names(msg.names) : on.state(msg));
 
-/** Создаёт комнату. on: {state, names, error}. Возвращает {send, close}. */
-export function host({ id, name }, on) {
+/** Создаёт комнату или продолжает её из снимка snap. on: {state, names, error, save}. Возвращает {send, close, pause}. */
+export function host({ id, name, snap = null }, on) {
   let peer;
   let relay;
   let relayReady = false;
   let room = null;
   let closed = false;
   let timer;
+  let saving;
+  const save = () => {
+    clearTimeout(saving);
+    saving = null;
+    if (room && !closed) on.save(room.snapshot());
+  };
+  const own = (msg) => {
+    hear(on)(msg);
+    saving ??= setTimeout(save, SAVE_MS);
+  };
+  const shut = () => {
+    closed = true;
+    clearTimeout(timer);
+    clearTimeout(saving);
+    room?.close();
+    relay.close();
+    peer?.destroy();
+  };
   const open = () => {
-    const code = newCode();
+    const code = snap?.code ?? newCode();
     const start = () => {
       if (room || closed) return;
       clearTimeout(timer);
-      room = new Room(code, details);
-      room.join({ id, name, send: hear(on) });
+      room = snap ? Room.restore(snap, details) : new Room(code, details);
+      room.join({ id, name, send: own });
     };
     const connection = (conn) => room && accept(room, conn, id);
     const noPeer = () => {
@@ -95,34 +118,49 @@ export function host({ id, name }, on) {
     };
     relay = listen(code, { ready: () => (relayReady = true), connection });
     timer = setTimeout(noPeer, JOIN_MS);
-    try {
-      peer = newPeer(PREFIX + code);
-    } catch (e) {
-      console.warn('peer', e);
-      return;
-    }
-    peer.on('open', start);
-    peer.on('connection', connection);
-    // Сервер знакомств отвалился: сама игра продолжается, но без него не войдут новые игроки.
-    peer.on('disconnected', () => setTimeout(() => !closed && !peer.destroyed && peer.reconnect(), 2000));
-    peer.on('error', (e) => {
-      if (room || closed || e.type !== 'unavailable-id') return;
-      clearTimeout(timer);
-      relay.close();
-      relayReady = false;
-      peer.destroy();
-      open();
-    });
+    const meet = () => {
+      if (closed) return;
+      try {
+        peer = newPeer(PREFIX + code);
+      } catch (e) {
+        console.warn('peer', e);
+        return;
+      }
+      peer.on('open', start);
+      peer.on('connection', connection);
+      const mine = peer;
+      // Сервер знакомств отвалился: сама игра продолжается, но без него не войдут новые игроки.
+      mine.on('disconnected', () => setTimeout(() => !closed && !mine.destroyed && mine.reconnect(), 2000));
+      mine.on('error', (e) => {
+        if (closed || e.type !== 'unavailable-id') return;
+        if (snap) { // сервер ещё помнит прежнюю вкладку: код занят ею же
+          mine.destroy();
+          setTimeout(meet, 1500);
+        } else if (!room) {
+          clearTimeout(timer);
+          relay.close();
+          relayReady = false;
+          mine.destroy();
+          open();
+        }
+      });
+    };
+    meet();
   };
   open();
   return {
     send: (msg) => room?.handle(id, msg),
+    /** Ведущий вышел сам: остальные узнают об этом сразу и не ждут его. */
     close() {
+      room?.online().forEach((p) => p.id !== id && p.send({ type: 'closed' }));
       closed = true;
-      clearTimeout(timer);
       room?.close();
-      relay.close();
-      peer?.destroy();
+      setTimeout(shut, GOODBYE_MS);
+    },
+    /** Страница закрывается, но комнату можно будет продолжить. */
+    pause() {
+      save();
+      shut();
     },
   };
 }
@@ -131,15 +169,17 @@ export function host({ id, name }, on) {
 export function solo({ id, name }, on) {
   const room = new Room('', details, { solo: true });
   room.join({ id, name, send: hear(on) });
-  return { send: (msg) => room.handle(id, msg), close: () => room.close() };
+  return { send: (msg) => room.handle(id, msg), close: () => room.close(), pause: () => room.close() };
 }
 
-/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, names, lost, error}. */
-export function guest({ id, name, code }, on) {
+/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, names, lost, error}. back: возвращается после обновления страницы. */
+export function guest({ id, name, code, back = false }, on) {
   let conn = null; // выигравшее соединение
   let closed = false;
   let joined = false;
   let attempt = 0;
+  let until = back ? Date.now() + RETURN_MS : 0; // до этого времени неудачная попытка не последняя
+  let waiting = false; // пауза между попытками
   let timer;
   let drop = () => {}; // закрывает всё, что открыла текущая попытка
 
@@ -154,25 +194,30 @@ export function guest({ id, name, code }, on) {
     stop();
     on.error(reason);
   };
-  const retry = (reason, limit = 4) => {
+  const retry = (reason) => {
     if (closed) return;
     stop();
-    if (!joined || attempt >= limit) {
+    if (joined && attempt === 0) {
+      until = Date.now() + RETRY_MS;
+      on.lost();
+    }
+    if (Date.now() >= until) {
       finish(reason);
       return;
     }
-    if (attempt === 0) on.lost();
-    timer = setTimeout(open, Math.min(8000, 1000 * 2 ** attempt++));
+    waiting = true;
+    timer = setTimeout(open, Math.min(5000, 1000 * 2 ** attempt++));
   };
 
   /** Одна попытка: прямой путь, а чуть позже и запасной. Остаётся тот, который открылся первым. */
   function open() {
+    waiting = false;
     let over = false;
     let relays = null;
     let peer = null;
     let relayTimer;
     let stopPing = () => {};
-    const fail = (reason, limit) => !over && retry(reason, limit);
+    const fail = (reason) => !over && retry(reason);
     drop = () => {
       over = true;
       clearTimeout(relayTimer);
@@ -195,6 +240,7 @@ export function guest({ id, name, code }, on) {
         if (over || conn !== candidate) return;
         if (msg.type === 'hello') greeted = msg.v === VERSION;
         else if (msg.type === 'error') finish(t(msg.key === 'oldVersion' ? 'oldVersion' : 'roomFull'));
+        else if (msg.type === 'closed') finish(t('roomClosed'));
         else if (msg.type === 'replaced') finish(t('otherTab'));
         else if (msg.type === 'state' && !greeted) finish(t('oldVersion')); // у ведущего открыта старая страница
         else if (msg.type === 'names') on.names(msg.names);
@@ -232,7 +278,7 @@ export function guest({ id, name, code }, on) {
       useRelays();
       if (e.type !== 'peer-unavailable') return;
       clearTimeout(timer);
-      timer = setTimeout(() => fail(t('roomNotFound'), 2), NOT_FOUND_MS);
+      timer = setTimeout(() => fail(t('roomNotFound')), NOT_FOUND_MS);
     });
   }
   open();
@@ -242,7 +288,18 @@ export function guest({ id, name, code }, on) {
     close() {
       send({ type: 'bye' });
       closed = true;
+      setTimeout(stop, GOODBYE_MS);
+    },
+    /** Страница закрывается, но игрок ещё может вернуться: без прощания. */
+    pause() {
+      closed = true;
       stop();
+    },
+    /** Телефон проснулся или появилась сеть: пробует сразу, без паузы. */
+    wake() {
+      if (!waiting || closed) return;
+      clearTimeout(timer);
+      open();
     },
   };
 }

@@ -27,6 +27,8 @@ const REFILL = 20; // бесконечная игра: порция игр пр�
 const LOW = 10; // столько игр впереди, когда пора за следующей порцией
 const TRIES = 3; // попыток ввести название за раунд
 const TYPING_MS = 3000; // столько времени на ввод названия не отнимает очков
+const HOST_BACK_MS = 20_000; // столько вернувшийся ведущий ждёт остальных
+const SPARED = 3; // столько раундов за игру обрыв связи не отнимает сердечек: без предела дуэль с ушедшим тянулась бы до конца
 const MAX_NAMES = 4000; // подсказок на всю игру: больше незачем гонять по сети
 
 const randomInt = (n) => Math.floor(Math.random() * n);
@@ -65,8 +67,8 @@ const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 
 
 export class Room {
   /** details из steam.js: hits(), world(), games(ids), series(ids), awards(ids), progress(steam, ids) */
-  constructor(code, details, { loadMs = 7000, revealMs = 8000, solo = false } = {}) {
-    Object.assign(this, { code, details, loadMs, revealMs, solo });
+  constructor(code, details, { loadMs = 7000, revealMs = 8000, holdMs = 6000, solo = false } = {}) {
+    Object.assign(this, { code, details, loadMs, revealMs, holdMs, solo });
     this.players = new Map();
     this.hostId = null;
     this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, rounds: 10, hearts: 3, seconds: 30 };
@@ -79,6 +81,7 @@ export class Room {
     this.names = []; // подсказки к вводу
     this.fighters = null; // участники, пока идёт дуэль или бесконечная игра
     this.history = [];
+    this.elapsed = 0; // сколько раунда прошло до того, как у ведущего обновилась страница
   }
 
   // ---------- игроки ----------
@@ -102,10 +105,17 @@ export class Room {
     return p;
   }
 
-  leave(id, send) {
+  /** dropped: связь пропала, а не игрок вышел. Его недолго ждут, чтобы обновление страницы не стоило раунда. */
+  leave(id, send, { dropped = false } = {}) {
     const p = this.players.get(id);
     if (!p || p.send !== send) return;
     p.send = null;
+    p.heldUntil = dropped ? Date.now() + this.holdMs : 0;
+    if (dropped) setTimeout(() => {
+      if (this.closed) return;
+      this.checkReady();
+      this.checkAnswers();
+    }, this.holdMs + 10);
     if (this.phase === 'lobby') this.players.delete(id);
     this.pickHost();
     this.checkReady();
@@ -115,6 +125,11 @@ export class Room {
 
   online() {
     return [...this.players.values()].filter((p) => p.send);
+  }
+
+  /** Кого ждёт раунд: тех, кто на связи, и тех, кто только что пропал. */
+  awaited() {
+    return [...this.players.values()].filter((p) => p.send || p.heldUntil > Date.now());
   }
 
   pickHost() {
@@ -134,6 +149,44 @@ export class Room {
     this.closed = true;
     this.gameId++;
     clearTimeout(this.timer);
+  }
+
+  // ---------- возвращение ведущего ----------
+
+  /** Всё, из чего restore соберёт комнату в обновлённой вкладке. Библиотеки игроки пришлют снова сами. */
+  snapshot() {
+    const { code, settings, n, history, names, hostId } = this;
+    const pack = (r) => r && { ...r, ready: [], answers: [...r.answers], misses: [...r.misses] };
+    const preparing = this.phase === 'loading' && !this.round;
+    const phase = preparing ? 'lobby' : this.phase;
+    return {
+      code, settings, n, history, names, hostId, phase,
+      elapsed: this.phase === 'play' ? Date.now() - this.startedAt : this.elapsed,
+      used: [...this.used],
+      fighters: preparing ? null : this.fighters?.map((p) => p.id) ?? null,
+      round: pack(this.round),
+      queue: ['loading', 'play', 'reveal'].includes(phase) ? this.queue.map(pack) : [],
+      players: phase === 'lobby' ? [] : [...this.players.values()].map(({ send, games, heldUntil, ...p }) => ({ ...p, here: Boolean(send) || heldUntil > Date.now() })),
+    };
+  }
+
+  static restore(snap, details, options) {
+    const room = new Room(snap.code, details, options);
+    const unpack = (r) => r && { ...r, ready: new Set(), answers: new Map(r.answers), misses: new Map(r.misses) };
+    const { settings, n, history, names, hostId, phase, elapsed } = snap;
+    Object.assign(room, { settings, n, history, names, hostId, phase, elapsed, used: new Set(snap.used), round: unpack(snap.round), queue: snap.queue.map(unpack), series: new Map() });
+    for (const { here, ...p } of snap.players) {
+      // Infinity в JSON превращается в null
+      room.players.set(p.id, { ...p, outAt: p.outAt ?? Infinity, games: new Map(), send: null, heldUntil: here ? Date.now() + HOST_BACK_MS : 0 });
+    }
+    room.fighters = snap.fighters?.map((id) => room.players.get(id)) ?? null;
+    if (room.round && !isRivalry(settings.mode)) room.learnSeries([room.round, ...room.queue].map((r) => r.answer));
+    if (phase === 'reveal') room.after(room.revealMs, () => room.nextRound());
+    else if (room.round) {
+      room.phase = 'loading';
+      room.after(HOST_BACK_MS, () => room.play());
+    }
+    return room;
   }
 
   // ---------- команды ----------
@@ -210,7 +263,7 @@ export class Room {
     const { duel, endless } = this.settings;
     const hearts = endless ? ENDLESS_HEARTS : this.settings.hearts;
     this.fighters = duel || endless ? this.online() : null;
-    for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats(), hearts: this.fighters?.includes(p) ? hearts : null, hurt: false, outAt: Infinity });
+    for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats(), hearts: this.fighters?.includes(p) ? hearts : null, hurt: false, outAt: Infinity, spared: 0 });
     this.broadcast();
     const failed = await this.prepare().catch((e) => {
       console.warn('prepare', e);
@@ -468,15 +521,17 @@ export class Room {
 
   checkReady() {
     if (this.phase !== 'loading' || !this.round) return;
-    if (this.online().every((p) => this.round.ready.has(p.id))) this.play();
+    if (this.awaited().every((p) => this.round.ready.has(p.id))) this.play();
   }
 
   play() {
     if (this.phase !== 'loading' || !this.round) return;
     this.phase = 'play';
-    this.startedAt = Date.now();
-    this.after(this.settings.seconds * 1000, () => this.reveal());
+    this.startedAt = Date.now() - this.elapsed;
+    this.after(this.settings.seconds * 1000 - this.elapsed, () => this.reveal());
+    this.elapsed = 0;
     this.broadcast();
+    this.checkAnswers(); // после возвращения ведущего все уже могли ответить
   }
 
   /** Ответ: номер игрока или введённое название игры. */
@@ -514,7 +569,7 @@ export class Room {
 
   checkAnswers() {
     if (this.phase !== 'play') return;
-    const awaited = this.online().filter((p) => this.plays(p));
+    const awaited = this.awaited().filter((p) => this.plays(p));
     if (awaited.length && awaited.every((p) => this.round.answers.has(p.id))) this.reveal();
   }
 
@@ -533,12 +588,15 @@ export class Room {
     this.broadcast();
   }
 
-  /** Кто не угадал, теряет сердечко. В дуэли, если так вылетели бы все оставшиеся, последние сердечки остаются при них. */
+  /** Кто не угадал, теряет сердечко. Пропавшему несколько раундов прощается. В дуэли, если так вылетели бы все, кто на связи, последние сердечки остаются при них. */
   strike(answers) {
     const alive = this.alive();
-    const safe = this.settings.duel && alive.every((p) => p.hearts === 1 && !answers.get(p.id)?.right);
+    const present = alive.filter((p) => p.send || answers.has(p.id));
+    const safe = this.settings.duel && present.length && present.every((p) => p.hearts === 1 && !answers.get(p.id)?.right);
     for (const p of this.fighters) {
-      p.hurt = !safe && alive.includes(p) && !answers.get(p.id)?.right;
+      const spare = !present.includes(p) && p.spared < SPARED;
+      if (spare && p.hearts > 0) p.spared++;
+      p.hurt = !safe && !spare && alive.includes(p) && !answers.get(p.id)?.right;
       if (p.hurt && --p.hearts === 0) p.outAt = this.n;
     }
   }

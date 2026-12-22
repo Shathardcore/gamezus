@@ -47,6 +47,8 @@ const TEXT = {
   roomFailed: ['Комната не создалась. Проверь интернет.', 'Кімната не створилась. Перевір інтернет.', 'Could not create a room. Check your connection.'],
   hostUnreachable: ['Не получилось соединиться. Попробуй другую сеть.', 'Не вдалося зʼєднатися. Спробуй іншу мережу.', 'Could not connect. Try another network.'],
   oldVersion: ['Версии игры разные. Обновите страницу.', 'Версії гри різні. Оновіть сторінку.', 'Game versions differ. Reload the page.'],
+  roomClosed: ['Ведущий закрыл комнату', 'Ведучий закрив кімнату', 'The host closed the room'],
+  backToRoom: ['Вернуться в комнату {code}', 'Повернутися в кімнату {code}', 'Return to room {code}'],
   roomNotFound: ['Комната не найдена. Проверь код.', 'Кімнату не знайдено. Перевір код.', 'Room not found. Check the code.'],
   hostLeft: ['Ведущий вышел из игры', 'Ведучий вийшов із гри', 'The host left the game'],
   otherTab: ['Игра открыта в другой вкладке', 'Гру відкрито в іншій вкладці', 'The game is open in another tab'],

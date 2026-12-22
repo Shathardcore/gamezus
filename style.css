@@ -310,6 +310,8 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 40px); background: var(--text); color: var(--deep); padding: 12px 20px; font-weight: 500; z-index: 9; }
 #toast:empty { display: none; }
+#lost { position: fixed; inset: 0 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px 8px; background: var(--text); color: var(--deep); font-weight: 500; text-align: center; z-index: 9; }
+#lost:empty { display: none; }
 
 @media (max-width: 900px) {
   .stage, .lobby { grid-template-columns: minmax(0, 1fr); }

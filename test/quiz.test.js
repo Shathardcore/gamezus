@@ -356,6 +356,74 @@ test('комната вмещает 8 игроков, ведущий сменя�
   assert.equal((await all[1].until((m) => m.players.length === 7 && m.isHost)).isHost, true);
 });
 
+test('обрыв связи: игрока недолго ждут, он возвращается со своими очками', async (t) => {
+  const { client, room } = await setup(t, { holdMs: 150, revealMs: 60_000 });
+  const a = client('anna');
+  const b = client('boris');
+  a.send({ type: 'settings', source: 'hits', rounds: 5 });
+  a.send({ type: 'start' });
+  await b.until((m) => m.phase === 'play');
+  const title = room.round.answer.title;
+  b.send({ type: 'answer', n: 1, text: title });
+  a.send({ type: 'answer', n: 1, text: title });
+  const { score } = (await b.until((m) => m.phase === 'reveal')).players[1];
+  assert.ok(score > 0);
+  room.nextRound();
+  await b.until((m) => m.phase === 'play' && m.n === 2);
+  room.leave('boris', room.players.get('boris').send, { dropped: true });
+  a.send({ type: 'answer', n: 2, skip: true });
+  assert.equal(room.phase, 'play'); // ждёт Бориса
+  const again = client('boris');
+  assert.equal((await again.until((m) => m.phase === 'play')).players[1].score, score);
+  room.leave('boris', room.players.get('boris').send, { dropped: true });
+  await a.until((m) => m.phase === 'reveal'); // не дождался
+});
+
+test('страница ведущего обновилась: раунд продолжается с теми же очками, ответами и временем', async (t) => {
+  const { client, room } = await setup(t, { revealMs: 60_000 });
+  const ids = ['anna', 'boris', 'vera'];
+  const [a, b] = ids.map((id) => client(id));
+  a.send({ type: 'settings', source: 'hits', duel: true, seconds: 15 });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  b.send({ type: 'answer', n: 1, text: room.round.answer.title });
+  a.send({ type: 'answer', n: 1, text: 'Hit 59x' === room.round.answer.title ? 'Hit 58x' : 'Hit 59x' });
+  room.startedAt -= 5000;
+  const snap = JSON.parse(JSON.stringify(room.snapshot()));
+  room.close();
+
+  const next = Room.restore(snap, details, { revealMs: 60_000 });
+  t.after(() => next.close());
+  const seen = {};
+  for (const id of ids) next.join({ id, name: id, send: (m) => m.type === 'state' && (seen[id] = m) });
+  assert.equal(seen.boris.code, 'TESTS');
+  assert.equal(seen.anna.isHost, true);
+  assert.equal(seen.boris.phase, 'loading');
+  for (const id of ids) next.handle(id, { type: 'ready', n: 1 });
+  assert.equal(seen.boris.phase, 'play');
+  assert.equal(seen.boris.round.done, true);
+  assert.equal(seen.anna.round.triesLeft, 2);
+  assert.ok(seen.anna.round.leftMs <= 10_000 && seen.anna.round.leftMs > 9000);
+  for (const id of ['anna', 'vera']) next.handle(id, { type: 'answer', n: 1, skip: true });
+  assert.equal(seen.vera.phase, 'reveal');
+  assert.deepEqual(seen.vera.players.map((p) => p.hearts), [2, 3, 2]);
+  assert.ok(seen.vera.players[1].score > 0);
+  await next.nextRound();
+  assert.equal(seen.vera.n, 2);
+});
+
+test('дуэль: пропавшему прощаются три раунда за игру', async (t) => {
+  const { client, room } = await setup(t, { holdMs: 0, revealMs: 5 });
+  const a = client('anna', (m, c) => m.phase === 'play' && !m.round.done && c.send({ type: 'answer', n: m.n, text: room.round.answer.title }));
+  client('boris');
+  a.send({ type: 'settings', source: 'hits', duel: true });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'loading');
+  room.leave('boris', room.players.get('boris').send, { dropped: true });
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(end.n, 6); // три прощённых раунда и три сердечка
+});
+
 test('вход через Steam', () => {
   const url = new URL(loginUrl('https://shathardcore.github.io/gamezus/'));
   assert.equal(url.searchParams.get('openid.realm'), 'https://shathardcore.github.io');

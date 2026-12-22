@@ -8,6 +8,7 @@ import { SPRITE_COUNT, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from '
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
 
 const app = document.getElementById('app');
+const lostBox = document.getElementById('lost');
 const toastBox = document.getElementById('toast');
 const PIXELS = [18, 22, 26, 31, 36, 41, 46]; // ширина обложки в пикселях на каждом шаге «Проявки»: силуэт виден сразу, название читается к концу
 const ZOOM = 7;
@@ -59,6 +60,44 @@ function playerId() {
   return id;
 }
 
+// Место в комнате помнят и вкладка (после обновления вернёт сама), и браузер (вкладку закрыли: на главной будет кнопка).
+const SEAT_MS = 3 * 3600_000;
+function tabSeat(value) {
+  try {
+    if (value === undefined) return JSON.parse(sessionStorage.getItem('gamezus.seat'));
+    if (value) sessionStorage.setItem('gamezus.seat', JSON.stringify(value));
+    else sessionStorage.removeItem('gamezus.seat');
+  } catch { /* приватный режим */ }
+  return null;
+}
+const fresh = (seat) => (seat && Date.now() - seat.at < SEAT_MS ? seat : null);
+function rememberSeat(seat) {
+  tabSeat(seat);
+  store.set('seat', seat);
+}
+function forgetSeat() {
+  // Другая вкладка могла занять своё место: его не трогаем.
+  if (store.get('seat')?.id === playerId()) {
+    store.set('seat', null);
+    store.set('room', null);
+  }
+  tabSeat(null);
+  unlock?.();
+}
+
+let unlock = null;
+/** Одно место, одна вкладка. Обновлённая страница ждёт, пока браузер отпустит замок прежней. */
+function lockSeat(id) {
+  if (!navigator.locks || !AbortSignal.timeout) return Promise.resolve(true);
+  unlock?.();
+  return new Promise((resolve) => {
+    navigator.locks.request(`gamezus.${id}`, { signal: AbortSignal.timeout(2000) }, () => {
+      resolve(true);
+      return new Promise((release) => (unlock = release));
+    }).catch(() => resolve(false));
+  });
+}
+
 const isMuted = () => store.get('muted') === true;
 initFeel(() => !isMuted());
 
@@ -75,31 +114,65 @@ const introduce = () => send({ type: 'library', games: library?.games ?? [], ava
 const invitedTo = () => location.hash.slice(1).toUpperCase();
 const setHash = (code) => history.replaceState(null, '', location.pathname + (code ? `#${code}` : ''));
 
+/** Возвращает на прежнее место в комнате. Ведущему для этого нужен снимок игры. */
+async function comeBack(seat) {
+  const snap = seat.host ? store.get('room') : null;
+  if (seat.host && snap?.code !== seat.code) {
+    forgetSeat();
+    home();
+    return;
+  }
+  cover(el('p.big', t('entering')));
+  if (!await lockSeat(seat.id)) {
+    tabSeat(null);
+    if (playerId() === seat.id) sessionStorage.removeItem('gamezus.player'); // копия вкладки становится новым игроком
+    home();
+    toast(t('otherTab'));
+    return;
+  }
+  try { sessionStorage.setItem('gamezus.player', seat.id); } catch { /* приватный режим */ }
+  enter(seat.host ? host : guest, seat.name, seat.code, { snap, back: true });
+}
+
 /** connect: host, guest или solo из net.js. */
-function enter(connect, name, code = '') {
+function enter(connect, name, code = '', { snap = null, back = false } = {}) {
   if (name) store.set('name', name);
+  if (!back && connect !== solo) lockSeat(playerId());
   redraw = () => cover(el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back')));
   redraw();
   let first = true;
-  link = connect({ id: playerId(), name: name || t('player'), code }, {
+  link = connect({ id: playerId(), name: name || t('player'), code, snap, back }, {
     state(next, again) {
       state = next;
+      offline(false);
+      if (connect !== solo) rememberSeat({ id: playerId(), name, code: next.code, host: connect === host, at: Date.now() });
+      if (again) { // после обрыва ведущий мог начать раунд заново: рисуем всё с чистого листа и снова сообщаем о готовности
+        drawn = null;
+        picture = null;
+      }
       render();
       if (!first && !again) return;
-      const fresh = first;
+      const newcomer = first;
       first = false;
       setHash(next.code);
       keepAwake();
       queueMicrotask(() => {
         introduce();
-        if (fresh && connect !== guest && !library) send({ type: 'settings', source: 'hits' });
+        if (newcomer && connect !== guest && !library && !snap) send({ type: 'settings', source: 'hits' });
       });
     },
     names: (names) => (hints = makeIndex(names)),
-    lost: () => toast(t('reconnecting')),
+    save: (room) => store.set('room', room),
+    lost: () => offline(true),
     error: leave,
   });
 }
+
+/** Плашка держится, пока игрок не вернётся: сама игра остаётся на экране. */
+const offline = (on) => (lostBox.textContent = on ? t('reconnecting') : '');
+const wake = () => document.visibilityState === 'visible' && link?.wake?.();
+addEventListener('online', wake);
+document.addEventListener('visibilitychange', wake);
 
 /** Телефон ведущего не должен заснуть. Браузер снимает запрет, когда вкладку прячут, поэтому просим его снова. */
 function keepAwake() {
@@ -110,6 +183,8 @@ document.addEventListener('visibilitychange', keepAwake);
 function leave(text) {
   keepEndless();
   document.querySelector('dialog')?.close();
+  offline(false);
+  if (link) forgetSeat();
   if (state?.isHost) setHash(''); // комната ведущего закрывается вместе с ним
   link?.close();
   link = null;
@@ -122,7 +197,7 @@ function leave(text) {
 
 addEventListener('pagehide', () => {
   keepEndless();
-  link?.close();
+  link?.pause();
 });
 addEventListener('pageshow', (e) => e.persisted && location.reload());
 addEventListener('beforeunload', (e) => {
@@ -316,6 +391,8 @@ function home() {
   const join = el('div.row.join', el('label.field', t('roomCode'), code), el(invited ? 'button.btn' : 'button.btn.quiet', { type: invited ? 'submit' : 'button', ...(!invited && { onclick: goJoin }) }, t('join')));
   const create = el('div.row', el(invited ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', ...(invited && { onclick: goCreate }) }, t('createRoom')),
     el('button.btn.quiet', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo')));
+  const seat = fresh(store.get('seat'));
+  const back = seat && el('button.btn', { type: 'button', 'data-back': '', onclick: () => comeBack(seat) }, t('backToRoom', { code: seat.code }));
   const forget = () => {
     library = null;
     store.set('library', null);
@@ -323,6 +400,7 @@ function home() {
     loginScreen();
   };
   cover(
+    back,
     el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
     library ? el('p.row.small', el('span', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
       el('button.link', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
@@ -899,6 +977,13 @@ addEventListener('keydown', (e) => {
 function boot() {
   const query = new URLSearchParams(location.search);
   if (!query.has('openid.mode')) {
+    // Обновили страницу или снова открыли ссылку на ту же комнату: возвращаемся без вопросов.
+    const invited = invitedTo();
+    const own = fresh(tabSeat());
+    if (own && (!invited || invited === own.code)) {
+      comeBack(own);
+      return;
+    }
     home();
     refreshLibrary();
     return;
