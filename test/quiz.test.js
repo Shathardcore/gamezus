@@ -153,6 +153,56 @@ test('серия умножает очки до ×2, ошибка обнуляе
   assert.equal(end.players[0].stats.best, 4);
 });
 
+/** Дуэль, где known[i](n) говорит, угадает ли игрок i в раунде n. */
+const duel = async (t, known, settings = {}) => {
+  const { client, room } = await setup(t);
+  const all = known.map((right, i) => client(`p${i}`, (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, text: right(m.n) ? room.round.answer.title : 'Tetris' })));
+  all[0].send({ type: 'settings', duel: true, source: 'hits', rounds: 5, ...settings });
+  all[0].send({ type: 'start' });
+  const end = await all[0].until((m) => m.phase === 'final');
+  const history = all[0].all.filter((m) => m.phase === 'reveal').map((m) => m.players.map((p) => p.hearts).join(''));
+  return { end, history, places: end.players.map((p) => p.place), all };
+};
+
+test('дуэль: кто не угадал, теряет сердечко, без сердечек выбывает, побеждает последний', async (t) => {
+  // первый всегда прав, второй промахивается со второго раунда, третий всегда
+  const { end, history, places } = await duel(t, [() => true, (n) => n < 2, () => false]);
+  assert.deepEqual(history, ['332', '321', '310', '300']);
+  assert.deepEqual(places, [1, 2, 3]); // выбывший позже стоит выше
+  assert.deepEqual(end.players.map((p) => p.stats.total), [4, 4, 3]); // раунд не ждёт выбывших и не считает их
+});
+
+test('дуэль: последние сердечки не сгорают у всех сразу', async (t) => {
+  const { history, places } = await duel(t, [(n) => n === 5, () => false]);
+  assert.deepEqual(history, ['22', '11', '11', '11', '10']);
+  assert.deepEqual(places, [1, 2]);
+});
+
+test('дуэль кончается, даже если все угадывают', async (t) => {
+  const { end } = await duel(t, [() => true, () => true], { hearts: 7 });
+  assert.equal(end.n, 30);
+  assert.equal(end.players[1].hearts, 7);
+});
+
+test('дуэли нужен соперник, вошедший посреди неё смотрит', async (t) => {
+  const { client, room } = await setup(t, { revealMs: 2000 });
+  const a = client('anna');
+  a.send({ type: 'settings', duel: true, source: 'hits' });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'needRival');
+  client('boris');
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  const v = client('vera');
+  await v.until((m) => m.phase === 'play');
+  v.send({ type: 'answer', n: 1, text: room.round.answer.title });
+  assert.equal(room.round.answers.size, 0);
+  assert.equal(v.last.players[2].hearts, null);
+  const alone = (await setup(t, { solo: true })).client('anna');
+  alone.send({ type: 'settings', duel: true });
+  assert.equal((await alone.until((m) => m.settings)).settings.duel, false);
+});
+
 test('вошедший посреди игры получает подсказки', async (t) => {
   const { client } = await setup(t, { revealMs: 2000 });
   const a = client('anna');

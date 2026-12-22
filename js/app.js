@@ -1,15 +1,14 @@
-import { MODES, ROUNDS, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
+import { HEARTS, MODES, ROUNDS, SOLO_MODES, SECONDS, MAX_PLAYERS, SOURCES } from './game.js';
 import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo } from './net.js';
 import { createScene } from './scene.js';
-import { SPRITE_COUNT, logoSvg, modeIcon, spriteSvg } from './sprites.js';
+import { SPRITE_COUNT, heartSvg, logoSvg, modeIcon, spriteSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const SOLO_MODES = MODES.filter((id) => id !== 'hours');
 const PIXELS = [5, 7, 10, 14, 20, 30, 46]; // ширина обложки в пикселях на каждом шаге «Проявки»
 const ZOOM = 7;
 
@@ -307,15 +306,23 @@ function home() {
 
 // ---------- комната ----------
 
-const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '');
+const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '') + (isDuel() ? `, ${t('duel').toLowerCase()}` : '');
 const isHard = () => state.settings.hard && state.settings.mode !== 'hours';
+
+const isDuel = () => state.settings.duel;
+const fighters = () => state.players.filter((p) => p.hearts !== null);
+/** Я не отвечаю в этом раунде: выбыл раньше или вошёл посреди дуэли. */
+const amWatching = () => {
+  const me = state.players.find((p) => p.id === state.me);
+  return isDuel() && !me.hearts && !me.hurt;
+};
 
 function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
     logo(),
-    inGame ? el('span.pageno', el('span.sr', t('roundOf', { n, total: state.settings.rounds })), el('b', { 'aria-hidden': 'true' }, String(n)), el('span', { 'aria-hidden': 'true' }, `/${state.settings.rounds}`)) : langSwitch(),
+    inGame ? el('span.pageno', el('span.sr', isDuel() ? t('roundN', { n }) : t('roundOf', { n, total: state.settings.rounds })), el('b', { 'aria-hidden': 'true' }, String(n)), !isDuel() && el('span', { 'aria-hidden': 'true' }, `/${state.settings.rounds}`)) : langSwitch(),
     inGame && el('span.modename', modeName()),
     soundSwitch());
 }
@@ -366,9 +373,11 @@ function lobby(fresh) {
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
             el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b', t(id)), el('span', t(`${id}About`))))),
-          el('button.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('hard')), t('hardAbout'))),
+          el('div.toggles', (state.solo ? ['hard'] : ['hard', 'duel']).map((id) =>
+            el(`button.toggle.${id}`, { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', [id]: !state.settings[id] }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(id)), t(`${id}About`))))),
           settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
           settingRow('rounds', ROUNDS, t('rounds')),
+          settingRow('hearts', HEARTS, t('hearts')),
           settingRow('seconds', SECONDS, t('secondsToAnswer')),
           el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
           el('p', { 'data-wait': '' })),
@@ -383,6 +392,10 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String((only ? 'ours' : String(state.settings[b.dataset.set])) === b.dataset.value));
     b.disabled = !state.isHost || only;
   }
+  $('[data-set=rounds]').closest('.pick').hidden = isDuel();
+  $('[data-set=hearts]').closest('.pick').hidden = !isDuel();
+  $('.duel')?.setAttribute('aria-checked', String(isDuel()));
+  if ($('.duel')) $('.duel').disabled = !state.isHost;
   $('.hard').setAttribute('aria-checked', String(isHard()));
   $('.hard').disabled = !state.isHost || hoursMode;
   $('[data-start]').hidden = !state.isHost;
@@ -492,6 +505,33 @@ function frame(r, playing) {
   return box;
 }
 
+// ---------- дуэль ----------
+
+/** Участники и их сердечки над кадром, как полоски здоровья в файтинге. Двое стоят лицом к лицу. */
+function versus() {
+  const all = fighters();
+  return el(all.length > 2 ? 'div.versus.many' : 'div.versus', all.map((p) => {
+    const chip = el('div.fighter', avatar(p),
+      el('span.nick', { title: p.name }, p.name),
+      el('span.hearts', { role: 'img', 'aria-label': t('heartsLeft', { n: p.hearts }) }, Array.from({ length: state.settings.hearts }, (_, i) =>
+        drawing(p.hurt && i === p.hearts ? 'i.lost' : 'i', heartSvg(i < p.hearts))), el('b', { 'aria-hidden': 'true' }, String(p.hearts))));
+    chip.classList.toggle('done', state.phase === 'play' && p.answered);
+    chip.classList.toggle('off', !p.online || (!p.hearts && !p.hurt));
+    return chip;
+  }));
+}
+
+const names = (players) => players.map((p) => p.name).join(', ');
+
+/** Кто что потерял в этом раунде. */
+function losses() {
+  const hurt = fighters().filter((p) => p.hurt);
+  const out = hurt.filter((p) => !p.hearts);
+  const lost = hurt.filter((p) => p.hearts);
+  if (!hurt.length) return t(fighters().some((p) => p.hearts && p.stats.marks.at(-1) === 'right') ? 'allSafe' : 'lastHearts');
+  return [lost.length && t('loseHeart', { names: names(lost) }), out.length && t('knockedOut', { names: names(out) })].filter(Boolean).join('. ');
+}
+
 // ---------- раунд ----------
 
 const seconds = (ms) => t('seconds', { n: number(ms / 1000, 1) });
@@ -501,13 +541,16 @@ const gameLink = (game) => el('a', { href: game.url?.startsWith('https://www.igd
 const markText = (mark) => t({ right: 'markRight', wrong: 'markWrong', none: 'markNone' }[mark]);
 const markRow = (marks) => el('div.marks', marks.map((m, i) => el(`i.${m}`, { title: t('roundMark', { n: i + 1, mark: markText(m) }), role: 'img', 'aria-label': t('roundMark', { n: i + 1, mark: markText(m) }) })));
 
+const stage = () => (isDuel() ? 'section.stage.duel' : 'section.stage');
+
 function loading(fresh) {
   if (state.round) loadPicture(state.n, state.round.image);
   if (!fresh) return;
-  app.replaceChildren(bar(), el('section.stage', el('div.main', el('div.frame.waiting', el('p.big', t(state.n ? 'loadingRound' : 'collecting')), el('div.loader', { 'aria-hidden': 'true' }))), el('aside.side', { 'data-board': '' }, standings())));
+  app.replaceChildren(bar(), el(stage(), isDuel() && versus(), el('div.main', el('div.frame.waiting', el('p.big', t(state.n ? 'loadingRound' : 'collecting')), el('div.loader', { 'aria-hidden': 'true' }))), !isDuel() && el('aside.side', { 'data-board': '' }, standings())));
 }
 
 function verdict(r) {
+  if (amWatching()) return losses();
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
   if (r.mine === null) return t('timeUp');
   if (!r.right) return t('miss');
@@ -591,18 +634,20 @@ function round(fresh) {
       const total = state.settings.seconds * 1000;
       fuse.firstChild.style.animation = `burn ${total}ms ${r.leftMs - total}ms linear both`;
     }
-    app.replaceChildren(bar(), el('section.stage',
+    app.replaceChildren(bar(), el(stage(),
+      isDuel() && versus(),
       el('div.main',
         el('div.photo', box, playing && burst, playing && fuse),
         el('div.caption', { 'aria-live': 'polite' },
           playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), game && el('p', game.title)]
-            : [el('p.big', verdict(r)), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
+            : [el('p.big', verdict(r)), isDuel() && !amWatching() && el('p.losses', losses()), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
         r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
           : playing ? el('div.reply') : saidList(),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t(state.n < state.settings.rounds ? 'next' : 'toResults'))),
-      el('aside.side', { 'data-board': '' })));
+      !isDuel() && el('aside.side', { 'data-board': '' })));
     if (playing) {
-      if (!r.options && r.mine === null) {
+      if (amWatching()) app.querySelector('.reply')?.append(el('p.sent', t(fighters().some((p) => p.id === state.me) ? 'youAreOut' : 'watching')));
+      else if (!r.options && r.mine === null) {
         app.querySelector('.reply').append(guessBox());
         if (matchMedia('(pointer: fine)').matches) app.querySelector('.guess input').focus({ preventScroll: true });
       }
@@ -616,7 +661,7 @@ function round(fresh) {
       update();
       ticker = setInterval(update, 100);
     } else {
-      const { right } = r;
+      const right = r.right || (amWatching() && fighters().some((p) => p.stats.marks.at(-1) === 'right')); // зритель радуется за любого
       sounds[right ? 'right' : 'wrong']();
       buzz(right ? [14, 40, 22] : 30);
     }
@@ -624,7 +669,7 @@ function round(fresh) {
   if (playing && !r.options && r.mine !== null) app.querySelector('.reply').replaceChildren(el('p.sent', t('yourAnswer', { text: r.mine })));
   if (r.options) app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
-    b.disabled = !playing || r.mine !== null;
+    b.disabled = !playing || r.mine !== null || amWatching();
     b.classList.toggle('mine', r.mine === i);
     b.classList.toggle('right', right);
     b.classList.toggle('wrong', !playing && r.mine === i && !right);
@@ -633,7 +678,8 @@ function round(fresh) {
     const picks = (state.solo ? [] : r.picks?.[i] ?? []).map((id) => state.players.find((p) => p.id === id)).filter(Boolean);
     b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span', { role: 'img', 'aria-label': p.name, title: p.name }, avatar(p))));
   });
-  app.querySelector('[data-board]').replaceChildren(standings());
+  if (isDuel()) app.querySelector('.versus').replaceWith(versus());
+  else app.querySelector('[data-board]').replaceChildren(standings());
 }
 
 // ---------- таблица и итоги ----------
@@ -709,8 +755,8 @@ function final(fresh) {
     return;
   }
   const winners = state.players.filter((p) => p.place === 1).map((p) => p.name);
-  const title = !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
-  app.replaceChildren(bar(), el('section.results', el('h1', title), notice, board(true), state.isHost ? again : el('p', t('waitHost'))), playedList());
+  const title = !isDuel() && !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
+  app.replaceChildren(bar(), el('section.results', el('h1', title), notice, isDuel() && versus(), board(true), state.isHost ? again : el('p', t('waitHost'))), playedList());
 }
 
 const playedList = () => el('section.played', el('h2', t('played')), el('ol', state.history.map((g) =>

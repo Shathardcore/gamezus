@@ -81,6 +81,10 @@ const ICONS = {
   pixels: ['ssssrrrryyyy', 'ssssrrrryyyy', 'ssssrrrryyyy', 'ssssrrrryyyy', 'ggggmmmmssss', 'ggggmmmmssss', 'ggmmyyssrrgg', 'ggmmyyssrrgg', 'rrssggyymmss', 'rrssggyymmss', 'ygsmrygsmryg', 'smrygsmrygsm'],
   hours: ['.yyyyyyyyyy.', '..kkkkkkkk..', '..kssssssk..', '..krrrrrrk..', '...krrrrk...', '....krrk....', '....kssk....', '...ksrssk...', '..kssrsssk..', '..krrrrrrk..', '..kkkkkkkk..', '.yyyyyyyyyy.'],
 };
+const HEART = ['.kk.kk.', 'krrkrrk', 'kwrrrrk', 'krrrrrk', '.krrrk.', '..krk..', '...k...'];
 const INKS = { k: '#22283a', s: '#8db4d3', y: '#e6c48c', m: '#7a659f', g: '#9cc29a', d: '#5d875f', r: '#d98b8f' };
 
 export const modeIcon = (mode) => pixelSvg(ICONS[mode], INKS);
+
+/** Сердечко здоровья, полное или потерянное. */
+export const heartSvg = (full) => pixelSvg(HEART, full ? { k: '#1d2233', r: '#e07f86', w: '#f6cfc9' } : { k: '#1d2233', r: '#414b69', w: '#414b69' });

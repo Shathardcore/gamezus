@@ -26,7 +26,7 @@
   color-scheme: dark;
 }
 /* Углы срезаны на одну точку: четыре тени без размытия вместо рамки. */
-.btn, input, .seg, .mode, .answer, .hints li, .sent, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .hard i, .burst {
+.btn, input, .seg, .mode, .answer, .hints li, .sent, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .toggle i, .burst {
   --edge: var(--deep);
   box-shadow: 0 calc(var(--dot) * -1) var(--edge), 0 var(--dot) var(--edge), calc(var(--dot) * -1) 0 var(--edge), var(--dot) 0 var(--edge);
 }
@@ -125,12 +125,13 @@ dialog::backdrop { background: #151927b8; }
 .mode span { font-size: .9rem; color: var(--soft); }
 .mode:hover:not(:disabled, [aria-pressed=true]) { background: var(--raised); }
 .mode[aria-pressed=true] { background: var(--raised); --edge: var(--sand); }
-.hard { display: flex; align-items: center; gap: 18px; min-height: 52px; padding-left: var(--dot); text-align: left; justify-self: start; }
-.hard span { display: grid; line-height: 1.3; font-size: .9rem; color: var(--soft); }
-.hard b { font: 400 .85rem/1.5 var(--head); color: var(--text); }
-.hard i { flex: none; width: 56px; height: 28px; background: linear-gradient(var(--soft), var(--soft)) 0 0 / 28px 28px no-repeat var(--panel); }
-.hard[aria-checked=true] i { background: linear-gradient(var(--sand), var(--sand)) 28px 0 / 28px 28px no-repeat var(--rust); }
-.hard:disabled { opacity: .55; }
+.toggles { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+.toggle { display: flex; align-items: center; gap: 18px; min-height: 52px; padding-left: var(--dot); text-align: left; justify-self: start; }
+.toggle span { display: grid; line-height: 1.3; font-size: .9rem; color: var(--soft); }
+.toggle b { font: 400 .85rem/1.5 var(--head); color: var(--text); }
+.toggle i { flex: none; width: 56px; height: 28px; background: linear-gradient(var(--soft), var(--soft)) 0 0 / 28px 28px no-repeat var(--panel); }
+.toggle[aria-checked=true] i { background: linear-gradient(var(--sand), var(--sand)) 28px 0 / 28px 28px no-repeat var(--rust); }
+.toggle:disabled { opacity: .55; }
 .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .pick > span { flex: 0 0 90px; font-weight: 500; }
 .start { min-height: 62px; font-size: 1.1rem; }
@@ -166,8 +167,8 @@ dialog::backdrop { background: #151927b8; }
 .answer > .ava { width: 62px; height: 62px; }
 .answer .text { flex: 1; min-width: 0; display: grid; line-height: 1.25; overflow-wrap: anywhere; padding: 8px 0; }
 .answer .text b { font-weight: 600; }
-.answer:hover:not(:disabled) { background: var(--lifted); }
-.answer:active:not(:disabled) { transform: translateY(var(--dot)); }
+button.answer:hover:not(:disabled) { background: var(--lifted); }
+button.answer:active:not(:disabled) { transform: translateY(var(--dot)); }
 .answer.mine { --edge: var(--sand); background: var(--lifted); }
 .answer.right { background: var(--green); --edge: var(--green-lit); color: #fff; }
 .answer.wrong { background: var(--rose); --edge: var(--rose-lit); color: #fff; }
@@ -218,6 +219,33 @@ dl { margin: 0; }
 dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 2px solid var(--raised); }
 dd { margin: 0; font-weight: 600; text-align: right; }
 
+/* Дуэль */
+.stage.duel { grid-template-columns: minmax(0, 1fr); width: min(100%, 940px); justify-self: center; gap: 16px; }
+.duel .frame { max-height: max(180px, min(58dvh, 100dvh - 480px)); }
+.versus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.fighter { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 2px 12px; align-items: center; }
+.fighter .ava { grid-row: 1 / 3; width: 52px; height: 52px; }
+.fighter:last-child { grid-template-columns: minmax(0, 1fr) 52px; text-align: right; }
+.fighter:last-child .ava { grid-area: 1 / 2 / 3 / 3; }
+.fighter:last-child .hearts { flex-direction: row-reverse; }
+.fighter.done .ava { box-shadow: 0 0 0 3px var(--green-lit); }
+.fighter.off { opacity: .55; }
+.hearts { display: flex; gap: 4px; }
+.hearts i { width: 26px; line-height: 0; }
+.hearts .lost { animation: hurt .9s steps(1) both; }
+@keyframes hurt { 0%, 40%, 80% { filter: brightness(2.4); transform: translateY(-3px); } 20%, 60%, 100% { filter: none; transform: none; } }
+.results .versus { max-width: 720px; }
+
+/* Трое и больше: строка плашек вместо двух углов. */
+.versus.many { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 20px; }
+.versus.many .fighter { grid-template-columns: 40px minmax(0, 1fr); text-align: left; gap: 2px 10px; }
+.versus.many .fighter .ava { grid-area: 1 / 1 / 3 / 2; width: 40px; height: 40px; }
+.versus.many .hearts { flex-direction: row; gap: 1px; }
+.versus.many .hearts i { width: min(20px, 14%); }
+.hearts b { display: none; font: 400 .8rem/1 var(--head); }
+.losses { color: var(--rose-lit); font-weight: 600; }
+.results .versus.many { max-width: none; }
+
 /* Итоги */
 .results { display: grid; gap: 24px; padding-top: 12px; }
 .results h1 { color: var(--sand); }
@@ -262,6 +290,21 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .burst { min-width: 52px; height: 44px; top: 9px; right: 9px; }
   .burst b { font-size: 1.05rem; }
   .answers { gap: 11px; }
+  .versus { gap: 12px; }
+  .fighter, .fighter:last-child { gap: 2px 8px; }
+  .fighter { grid-template-columns: 40px minmax(0, 1fr); }
+  .fighter:last-child { grid-template-columns: minmax(0, 1fr) 40px; }
+  .fighter .ava { width: 40px; height: 40px; }
+  .hearts { gap: 1px; }
+  .hearts i { width: min(22px, 14%); }
+  .duel .frame { max-height: none; }
+  .versus.many { gap: 8px 10px; }
+  .versus.many .fighter { grid-template-columns: 32px minmax(0, 1fr); gap: 2px 6px; font-size: .8rem; }
+  .versus.many .fighter .ava { width: 32px; height: 32px; }
+  .versus.many .hearts { align-items: center; gap: 5px; }
+  .versus.many .hearts i { width: 15px; }
+  .versus.many .hearts i:not(:first-child) { display: none; }
+  .versus.many .hearts b { display: block; }
   .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .guess { gap: 10px; }
   .answers:not(.many) { grid-template-columns: minmax(0, 1fr); }
@@ -277,7 +320,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 }
 .typing { padding-top: 6px; }
 .typing .bar, .typing .caption { display: none; }
-.typing .frame { max-height: calc(var(--seen) * .4); }
+.typing .frame, .typing .duel .frame { max-height: calc(var(--seen) * .4); }
 /* Телефон на боку: кадр слева, ответы справа */
 @media (max-height: 500px) and (orientation: landscape) {
   .bar { min-height: 44px; }
@@ -289,6 +332,6 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .answer { min-height: 46px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .loader { animation: none; }
+  .loader, .hearts .lost { animation: none; }
   .frame.zoom img { animation-timing-function: steps(6, end) !important; }
 }

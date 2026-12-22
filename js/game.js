@@ -2,10 +2,13 @@
 
 import { canon, isRight, plainName } from './names.js';
 
-export const MODES = ['shot', 'zoom', 'pixels', 'hours'];
+const PICTURES = ['shot', 'zoom', 'pixels'];
+export const MODES = [...PICTURES, 'hours'];
+export const SOLO_MODES = PICTURES;
 export const SOURCES = ['ours', 'hits', 'world'];
 export const ROUNDS = [5, 10, 15, 20];
 export const SECONDS = [15, 30, 45];
+export const HEARTS = [3, 5, 7];
 export const MAX_PLAYERS = 8;
 export const SPRITES = 12;
 const MAX_GAMES = 5000;
@@ -14,6 +17,7 @@ const MIN_OWNERS = 3; // вдвоём «Кто наиграл больше» р�
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const FAMOUS = 400;
+const DUEL_ROUNDS = 30; // предел дуэли: если все угадывают, сердечки не тают
 const TYPING_MS = 3000; // столько времени на ввод названия не отнимает очков
 const MAX_NAMES = 4000; // подсказок на всю игру: больше незачем гонять по сети
 
@@ -55,7 +59,7 @@ export class Room {
     Object.assign(this, { code, details, loadMs, revealMs, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'shot', source: 'ours', hard: false, rounds: 10, seconds: 30 };
+    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, rounds: 10, hearts: 3, seconds: 30 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -63,6 +67,7 @@ export class Room {
     this.notice = null; // {key, n}: каждый игрок видит текст на своём языке
     this.gameId = 0;
     this.names = []; // подсказки к вводу
+    this.fighters = null; // участники, пока идёт дуэль
     this.history = [];
   }
 
@@ -106,6 +111,15 @@ export class Room {
     if (!this.players.get(this.hostId)?.send) this.hostId = this.online()[0]?.id ?? this.hostId;
   }
 
+  /** Кто отвечает: в дуэли только те, у кого остались сердечки. Выбывшие и вошедшие посреди неё смотрят. */
+  plays(p) {
+    return !this.fighters || p.hearts > 0;
+  }
+
+  alive() {
+    return this.fighters.filter((p) => p.hearts > 0);
+  }
+
   close() {
     this.closed = true;
     this.gameId++;
@@ -126,10 +140,12 @@ export class Room {
         break;
       case 'settings':
         if (!host || this.phase !== 'lobby') return;
-        if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'hours')) this.settings.mode = msg.mode;
+        if (MODES.includes(msg.mode) && !(this.solo && !SOLO_MODES.includes(msg.mode))) this.settings.mode = msg.mode;
         if (SOURCES.includes(msg.source)) this.settings.source = msg.source;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
+        if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
+        if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
         this.notice = null;
         break;
@@ -163,6 +179,7 @@ export class Room {
     this.phase = 'lobby';
     this.round = null;
     this.names = [];
+    this.fighters = null;
     this.notice = notice;
     for (const p of [...this.players.values()]) if (!p.send) this.players.delete(p.id);
     this.pickHost();
@@ -178,7 +195,8 @@ export class Room {
     this.history = [];
     this.names = [];
     this.notice = null;
-    for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats() });
+    this.fighters = this.settings.duel ? this.online() : null;
+    for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats(), hearts: this.fighters?.includes(p) ? this.settings.hearts : null, hurt: false, outAt: Infinity });
     this.broadcast();
     const failed = await this.prepare().catch((e) => {
       console.warn('prepare', e);
@@ -200,7 +218,9 @@ export class Room {
 
   /** Собирает раунды на всю игру. Возвращает причину, если играть не во что. */
   async prepare() {
-    const { mode, source, rounds } = this.settings;
+    const { mode, source } = this.settings;
+    const rounds = this.fighters ? DUEL_ROUNDS : this.settings.rounds;
+    if (this.fighters?.length < 2) return { key: 'needRival' };
     // Готовые описания: их названия попадают и в подсказки, чтобы маленькая библиотека не выдавала ответ.
     const bank = source === 'world' && mode !== 'hours' ? await this.details.world() : await this.details.hits().catch(() => []);
     const pool = new Map();
@@ -313,9 +333,10 @@ export class Room {
 
   nextRound() {
     clearTimeout(this.timer);
-    this.round = this.queue.shift() ?? null;
-    if (this.n >= this.settings.rounds || !this.round) {
-      if (this.n < this.settings.rounds) this.notice = { key: 'shortGame' };
+    const over = this.fighters ? this.alive().length < 2 || this.n >= DUEL_ROUNDS : this.n >= this.settings.rounds;
+    this.round = over ? null : this.queue.shift() ?? null;
+    if (!this.round) {
+      if (!over && !this.fighters) this.notice = { key: 'shortGame' };
       this.phase = 'final';
       this.round = null;
       this.broadcast();
@@ -348,7 +369,7 @@ export class Room {
 
   /** Ответ: номер игрока в «Кто наиграл больше» или введённое название. */
   answer(p, { n, choice, text }) {
-    if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id)) return;
+    if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id) || !this.plays(p)) return;
     const { options, correct, answer } = this.round;
     if (options ? !Number.isInteger(choice) || choice < 0 || choice >= options.length : typeof text !== 'string' || !text.trim()) return;
     const total = this.settings.seconds * 1000;
@@ -364,8 +385,8 @@ export class Room {
 
   checkAnswers() {
     if (this.phase !== 'play') return;
-    const online = this.online();
-    if (online.length && online.every((p) => this.round.answers.has(p.id))) this.reveal();
+    const awaited = this.online().filter((p) => this.plays(p));
+    if (awaited.length && awaited.every((p) => this.round.answers.has(p.id))) this.reveal();
   }
 
   reveal() {
@@ -373,12 +394,23 @@ export class Room {
     this.phase = 'reveal';
     const { answers, answer } = this.round;
     const before = this.places();
-    for (const p of this.players.values()) this.settle(p, answers.get(p.id));
+    for (const p of this.players.values()) if (this.plays(p)) this.settle(p, answers.get(p.id));
+    if (this.fighters) this.strike(answers);
     const after = this.places();
     for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
     this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
     this.after(this.revealMs, () => this.nextRound());
     this.broadcast();
+  }
+
+  /** Кто не угадал, теряет сердечко. Если так вылетели бы все оставшиеся, последние сердечки остаются при них. */
+  strike(answers) {
+    const alive = this.alive();
+    const safe = alive.every((p) => p.hearts === 1 && !answers.get(p.id)?.right);
+    for (const p of this.fighters) {
+      p.hurt = !safe && alive.includes(p) && !answers.get(p.id)?.right;
+      if (p.hurt && --p.hearts === 0) p.outAt = this.n;
+    }
   }
 
   /** Очки раунда: 0–100 за скорость, умноженные на серию верных ответов. */
@@ -399,8 +431,10 @@ export class Room {
   }
 
   places() {
-    const scores = [...this.players.values()].map((p) => p.score);
-    return new Map([...this.players.values()].map((p) => [p.id, 1 + scores.filter((s) => s > p.score).length]));
+    const all = [...this.players.values()];
+    // В дуэли место решают сердечки, у выбывших порядок вылета, потом очки.
+    const above = (a, b) => (this.fighters && ((a.hearts ?? -1) - (b.hearts ?? -1) || (a.hearts === 0 && a.outAt - b.outAt))) || a.score - b.score;
+    return new Map(all.map((p) => [p.id, 1 + all.filter((q) => above(q, p) > 0).length]));
   }
 
   // ---------- что видит игрок ----------
@@ -430,6 +464,8 @@ export class Room {
         games: q.games.size,
         avatar: q.avatar,
         score: q.score,
+        hearts: q.hearts ?? null, // null: не участвует в дуэли
+        hurt: open && q.hurt,
         answered: r?.answers.has(q.id) ?? false,
         gained: open ? q.gained : null,
         base: open ? q.base : null,
