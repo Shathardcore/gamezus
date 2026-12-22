@@ -351,7 +351,7 @@ export class Room {
 
   /** options, correct и minutes есть только в «Кто наиграл больше»: в остальных режимах название вводят. */
   makeRound(game, image, { options = null, correct = null, minutes = null } = {}) {
-    const owners = [...game.owners].sort((a, b) => b.minutes - a.minutes).map((o) => ({ name: this.players.get(o.id)?.name, minutes: o.minutes }));
+    const owners = [...game.owners].sort((a, b) => b.minutes - a.minutes).map((o) => ({ id: this.players.get(o.id)?.publicId, name: this.players.get(o.id)?.name, minutes: o.minutes }));
     return {
       answer: { id: game.id, title: game.name, cover: game.cover, url: game.url ?? null },
       owners,

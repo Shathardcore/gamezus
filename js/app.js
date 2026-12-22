@@ -563,16 +563,8 @@ function versus() {
   }));
 }
 
-const names = (players) => players.map((p) => p.name).join(', ');
-
-/** Кто что потерял в этом раунде. */
-function losses() {
-  const hurt = fighters().filter((p) => p.hurt);
-  const out = hurt.filter((p) => !p.hearts);
-  const lost = hurt.filter((p) => p.hearts);
-  if (!hurt.length) return t(fighters().some((p) => p.hearts && p.stats.marks.at(-1) === 'right') ? 'allSafe' : 'lastHearts');
-  return [lost.length && t('loseHeart', { names: names(lost) }), out.length && t('knockedOut', { names: names(out) })].filter(Boolean).join('. ');
-}
+/** Промахнулись все оставшиеся на последнем сердечке: такой раунд никого не выбивает, это надо пояснить. */
+const isDraw = () => isDuel() && !fighters().some((p) => p.hurt || (p.hearts && p.stats.marks.at(-1) === 'right'));
 
 // ---------- раунд ----------
 
@@ -592,16 +584,22 @@ function loading(fresh) {
 }
 
 function verdict(r) {
-  if (amWatching()) return losses();
+  if (amWatching()) return t('roundN', { n: state.n });
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
   if (r.mine === null) return t(r.done ? 'gaveUp' : 'timeUp');
   if (!r.right) return t('miss');
   return multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`;
 }
 
-function ownersText(owners) {
-  if (!owners?.length || state.solo) return owners?.[0]?.minutes ? hoursText(owners[0].minutes) : '';
-  return t('inLibrary', { names: owners.map((o) => (o.minutes ? `${o.name} (${hoursText(o.minutes)})` : o.name)).join(', ') });
+/** Что это была за игра: название, ссылка и у кого она есть. */
+function gameCard(game, owners) {
+  const list = (owners ?? []).filter((o) => !state.solo || o.minutes);
+  return el('div.game',
+    el('p.title', game.title), gameLink(game),
+    list.length > 0 && el('div.owners', el('span', t(state.solo ? 'played1' : 'inLibrary')), el('ul', list.map((o) => {
+      const player = state.players.find((p) => p.id === o.id);
+      return el('li', !state.solo && player && avatar(player), !state.solo && el('span.nick', { title: o.name }, o.name), o.minutes > 0 && el('b', hoursText(o.minutes)));
+    }))));
 }
 
 function answerButton(o, i) {
@@ -676,8 +674,21 @@ function showMisses({ misses, triesLeft }) {
 }
 
 /** Что ввёл каждый игрок, после раунда. */
-const saidList = () => el('ul.said', state.players.filter((p) => p.said.length).map((p) =>
-  el(`li.answer.${p.stats.marks.at(-1)}`, avatar(p), el('span.text', el('b', p.said.at(-1)), el('small', p.name, p.said.length > 1 && `, ${t('earlier', { list: p.said.slice(0, -1).join(', ') })}`)))));
+/** Кто что ответил: сначала угадавшие. В дуэли видно и промолчавших, потому что сердечко теряют и они. */
+function saidList() {
+  const mark = (p) => p.stats.marks.at(-1);
+  const list = state.players.filter((p) => (state.solo ? p.said.length && mark(p) !== 'right' : p.said.length || p.hurt));
+  list.sort((a, b) => (mark(b) === 'right') - (mark(a) === 'right') || (a.ms ?? Infinity) - (b.ms ?? Infinity));
+  return el('ul.said', list.map((p) => {
+    const before = p.said.slice(0, -1);
+    return el(`li.answer.${mark(p)}`, !state.solo && avatar(p),
+      el('span.text',
+        !state.solo && el('span.nick', { title: p.name }, p.name),
+        p.said.length ? el('b', p.said.at(-1)) : el('b.silent', t('gaveUp')),
+        before.length > 0 && el('small', el('span.sr', t('earlier', { list: before.join(', ') })), before.map((text) => el('s', { 'aria-hidden': 'true' }, text)))),
+      p.hurt && el('span.loss', drawing('i', heartSvg(false)), p.hearts ? '−1' : t('out')));
+  }));
+}
 
 const nextRound = () => send({ type: 'next', n: state.n });
 
@@ -698,9 +709,9 @@ function round(fresh) {
       isDuel() && versus(),
       el('div.main',
         el('div.photo', box, playing && burst, playing && fuse),
-        el('div.caption', { 'aria-live': 'polite' },
+        el(playing ? 'div.caption' : 'div.outcome', { 'aria-live': 'polite' },
           playing ? [el('p.big', t(r.kind === 'hours' ? 'whoPlayed' : 'whatGame')), !r.options && !amWatching() && el('p.tries', { 'data-tries': '' }), game && el('p', game.title)]
-            : [el('p.big', verdict(r)), isDuel() && !amWatching() && el('p.losses', losses()), el('p', el('b', game.title), ' ', ownersText(r.owners), ' ', gameLink(game))]),
+            : [el('p.big', verdict(r)), isDraw() && el('p.draw', t('lastHearts')), gameCard(game, r.owners)]),
         r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
           : playing ? el('div.reply') : saidList(),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((isEndless() ? state.players[0].hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'))),

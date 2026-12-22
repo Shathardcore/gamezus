@@ -161,6 +161,17 @@ dialog::backdrop { background: #151927b8; }
 .burst b { font: 400 1.25rem/1 var(--head); }
 .burst.hurry { background: var(--rose); color: #fff; }
 .caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; min-height: 2.2rem; }
+/* После раунда: итог, плашка игры, ответы */
+.outcome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px 18px; }
+.game { flex: 1 0 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 10px 20px; padding: 14px 18px; background: var(--panel); }
+.game .title { font-size: 1.3rem; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.owners { grid-column: 1 / -1; display: flex; align-items: start; line-height: 24px; gap: 6px 14px; color: var(--soft); font-size: .92rem; }
+.owners > span { flex: none; }
+.owners ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; min-width: 0; }
+.owners li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.owners .ava { width: 24px; height: 24px; font-size: .6rem; }
+.owners .nick { max-width: 11rem; color: var(--text); }
+.owners b { font-weight: 500; white-space: nowrap; }
 .answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .answer { display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 0 12px 0 0; background: var(--raised); text-align: left; }
 .answer .key { align-self: stretch; flex: none; width: 46px; display: grid; place-items: center; background: var(--panel); color: var(--sand); font: 400 1rem/1 var(--head); }
@@ -196,7 +207,17 @@ button.answer:active:not(:disabled) { transform: translateY(var(--dot)); }
 .sent { padding: 14px; background: var(--panel); font-weight: 600; overflow-wrap: anywhere; }
 .said { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .said .answer { min-height: 54px; }
-.said .answer > .ava { width: 54px; height: 54px; }
+.said .answer { background: var(--panel); color: var(--text); }
+.said .answer.right { background: var(--green); color: #fff; }
+.said .answer > .ava { align-self: stretch; width: 58px; height: auto; min-height: 58px; }
+.said .text { gap: 1px; }
+.said .nick { font-size: .85rem; color: var(--soft); }
+.said .right .nick { color: #dcebdc; }
+.said .text .silent { font-weight: 400; color: var(--soft); }
+.said small { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--soft); }
+.said .answer:not(:has(.ava)) { padding-left: 16px; }
+.loss { flex: none; display: flex; align-items: center; gap: 6px; color: var(--rose-lit); font-weight: 600; }
+.loss i { width: 22px; line-height: 0; }
 .picks { display: flex; flex-wrap: wrap; justify-content: end; gap: 3px; max-width: 120px; }
 .picks .ava { width: 26px; height: 26px; font-size: .7rem; }
 .side { min-width: 0; }
@@ -232,6 +253,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 /* Дуэль */
 .stage.duel { grid-template-columns: minmax(0, 1fr); width: min(100%, 940px); justify-self: center; gap: 16px; }
 .duel .frame { max-height: max(180px, min(58dvh, 100dvh - 480px)); }
+.on-reveal .duel .frame { max-height: max(180px, min(50dvh, 100dvh - 560px)); }
 .versus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .fighter { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 2px 12px; align-items: center; }
 .fighter .ava { grid-row: 1 / 3; width: 52px; height: 52px; }
@@ -254,7 +276,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 .versus.many .hearts i { width: min(20px, 14%); }
 .bar .hearts i { width: 22px; }
 .hearts b { display: none; font: 400 .8rem/1 var(--head); }
-.losses { color: var(--rose-lit); font-weight: 600; }
+.draw { color: var(--soft); }
 .results .versus.many { max-width: none; }
 
 /* Итоги */
@@ -301,6 +323,11 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .burst { min-width: 52px; height: 44px; top: 9px; right: 9px; }
   .burst b { font-size: 1.05rem; }
   .answers { gap: 11px; }
+  .outcome { gap: 10px 14px; }
+  .game { padding: 12px 14px; gap: 8px 14px; }
+  .game .title { font-size: 1.1rem; }
+  .owners { flex-direction: column; }
+  .said .answer > .ava { width: 50px; min-height: 50px; }
   .versus { gap: 12px; }
   .fighter, .fighter:last-child { gap: 2px 8px; }
   .fighter { grid-template-columns: 40px minmax(0, 1fr); }
@@ -309,6 +336,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .hearts { gap: 1px; }
   .hearts i { width: min(22px, 14%); }
   .duel .frame { max-height: none; }
+  .on-reveal .duel .frame { max-height: 26dvh; }
   .versus.many { gap: 8px 10px; }
   .versus.many .fighter { grid-template-columns: 32px minmax(0, 1fr); gap: 2px 6px; font-size: .8rem; }
   .versus.many .fighter .ava { width: 32px; height: 32px; }
@@ -341,6 +369,11 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .photo { grid-row: 1 / 4; margin: 0; }
   .answers, .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .answer { min-height: 46px; }
+  .outcome { gap: 8px 14px; }
+  .game { grid-template-columns: minmax(0, 1fr); padding: 10px 14px; gap: 4px; }
+  .game .title { font-size: 1.1rem; }
+  .owners { flex-direction: column; gap: 2px; margin-top: 4px; }
+  .on-reveal .duel .frame { max-height: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .loader, .hearts .lost { animation: none; }
