@@ -1,9 +1,11 @@
 // Посредник между игрой, Steam и IGDB: прячет ключи и разрешает браузеру читать ответы. Ничего не хранит.
 // Секреты STEAM_KEY, TWITCH_ID, TWITCH_SECRET и переменная ORIGINS (адреса игры через запятую) задаются в настройках Cloudflare.
+import { awards, progress } from './awards.js';
 import { isPage, series, world } from './igdb.js';
 import { STEAM, itemsUrl, toDetails } from './steam.js';
 
 const MAX_IDS = 50;
+const MAX_AWARDS = 12; // по три запроса к Steam на игру, а Cloudflare разрешает 50 на обращение
 const MAX_GAMES = 5000;
 
 class Refusal extends Error {
@@ -51,8 +53,8 @@ async function library(user, key) {
 }
 
 /** Номера игр через запятую. Отрицательные бывают только у игр из IGDB. */
-function idList(ids, pattern) {
-  const list = [...new Set((ids ?? '').split(',').filter((id) => pattern.test(id)).map(Number))].slice(0, MAX_IDS);
+function idList(ids, pattern, max = MAX_IDS) {
+  const list = [...new Set((ids ?? '').split(',').filter((id) => pattern.test(id)).map(Number))].slice(0, max);
   if (!list.length) throw new Refusal('badRequest', 400);
   return list;
 }
@@ -84,6 +86,13 @@ export default {
       if (url.pathname === '/series') return reply(await series(idList(url.searchParams.get('ids'), /^-?[1-9]\d{0,9}$/), env), 200, 86400);
       if (url.pathname === '/library') return reply(await library(url.searchParams.get('user') ?? '', env.STEAM_KEY));
       if (url.pathname === '/games') return reply(await details(url.searchParams.get('ids'), env.STEAM_KEY), 200, 86400);
+      const ask = (path, params) => steam(path, params, env.STEAM_KEY);
+      if (url.pathname === '/awards') return reply(await awards(idList(url.searchParams.get('ids'), /^[1-9]\d{0,9}$/, MAX_AWARDS), ask), 200, 86400);
+      if (url.pathname === '/progress') {
+        const user = url.searchParams.get('user') ?? '';
+        if (!/^7656119\d{10}$/.test(user)) throw new Refusal('badRequest', 400);
+        return reply(await progress(user, idList(url.searchParams.get('ids'), /^[1-9]\d{0,9}$/), ask));
+      }
       return reply({ error: 'badRequest' }, 404);
     } catch (e) {
       if (e instanceof Refusal) return reply({ error: e.message }, e.status);
