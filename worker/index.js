@@ -1,6 +1,6 @@
 // Посредник между игрой, Steam и IGDB: прячет ключи и разрешает браузеру читать ответы. Ничего не хранит.
 // Секреты STEAM_KEY, TWITCH_ID, TWITCH_SECRET и переменная ORIGINS (адреса игры через запятую) задаются в настройках Cloudflare.
-import { isPage, world } from './igdb.js';
+import { isPage, series, world } from './igdb.js';
 import { STEAM, itemsUrl, toDetails } from './steam.js';
 
 const MAX_IDS = 50;
@@ -42,9 +42,15 @@ async function library(user, key) {
   return { id, name: players[0].personaname, avatar: players[0].avatarmedium, games: games.map((g) => [g.appid, g.name, g.playtime_forever]) };
 }
 
-async function details(ids, key) {
-  const list = [...new Set(ids.split(',').filter((id) => /^\d{1,10}$/.test(id)).map(Number))].slice(0, MAX_IDS);
+/** Номера игр через запятую. Отрицательные бывают только у игр из IGDB. */
+function idList(ids, pattern) {
+  const list = [...new Set((ids ?? '').split(',').filter((id) => pattern.test(id)).map(Number))].slice(0, MAX_IDS);
   if (!list.length) throw new Refusal('badRequest', 400);
+  return list;
+}
+
+async function details(ids, key) {
+  const list = idList(ids, /^\d{1,10}$/);
   const response = await fetch(itemsUrl(list, key));
   if (!response.ok) throw new Refusal(response.status === 429 ? 'busy' : 'steamDown', 502);
   return toDetails(await response.json());
@@ -63,11 +69,13 @@ export default {
     const page = Number(url.searchParams.get('page') ?? 0);
     const forWorld = url.pathname === '/world';
     if (forWorld && !isPage(page)) return reply({ error: 'badRequest' }, 400);
-    if (forWorld ? !env.TWITCH_ID || !env.TWITCH_SECRET : !env.STEAM_KEY) return reply({ error: 'noKey' }, 500);
+    const forIgdb = forWorld || url.pathname === '/series';
+    if (forIgdb ? !env.TWITCH_ID || !env.TWITCH_SECRET : !env.STEAM_KEY) return reply({ error: 'noKey' }, 500);
     try {
       if (forWorld) return reply(await world(page, env), 200, 86400);
+      if (url.pathname === '/series') return reply(await series(idList(url.searchParams.get('ids'), /^-?[1-9]\d{0,9}$/), env), 200, 86400);
       if (url.pathname === '/library') return reply(await library(url.searchParams.get('user') ?? '', env.STEAM_KEY));
-      if (url.pathname === '/games') return reply(await details(url.searchParams.get('ids') ?? '', env.STEAM_KEY), 200, 86400);
+      if (url.pathname === '/games') return reply(await details(url.searchParams.get('ids'), env.STEAM_KEY), 200, 86400);
       return reply({ error: 'badRequest' }, 404);
     } catch (e) {
       if (e instanceof Refusal) return reply({ error: e.message }, e.status);

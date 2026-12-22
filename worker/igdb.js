@@ -40,15 +40,42 @@ async function token(env) {
   return value;
 }
 
-export async function world(page, env) {
-  const response = await fetch('https://api.igdb.com/v4/games', {
+async function igdb(path, body, env) {
+  const response = await fetch(`https://api.igdb.com/v4/${path}`, {
     method: 'POST',
     headers: { 'Client-ID': env.TWITCH_ID, Authorization: `Bearer ${await token(env)}` },
-    body: worldQuery(page),
+    body,
   });
   if (!response.ok) {
     if (response.status === 401) pass = null;
     throw new Error('igdb');
   }
-  return toWorld(await response.json());
+  return response.json();
+}
+
+export const world = async (page, env) => toWorld(await igdb('games', worldQuery(page), env));
+
+// ---------- серии ----------
+
+const STEAM_SOURCE = 1; // так IGDB обозначает номера Steam
+const MAX_SERIES_NAMES = 400;
+const seriesFields = (prefix) => ['collections', 'franchises', 'version_parent.collections'].flatMap((f) => [`${prefix}${f}.name`, `${prefix}${f}.games.name`]).join(',');
+
+/** [номер, названия серий, названия всех игр этих серий]. Франшиза шире серии, она нужна, только когда серии нет. */
+export function toSeries(id, game) {
+  const list = [game?.collections, game?.version_parent?.collections, game?.franchises].find((l) => l?.length);
+  if (!list) return null;
+  return [id, list.map((s) => s.name), [...new Set(list.flatMap((s) => (s.games ?? []).map((g) => g.name)))].filter(Boolean).slice(0, MAX_SERIES_NAMES)];
+}
+
+/** Серии игр по номерам: положительные от Steam, отрицательные от IGDB. Игр без известной серии в ответе нет. */
+export async function series(ids, env) {
+  const steam = ids.filter((id) => id > 0);
+  const own = ids.filter((id) => id < 0);
+  const [bySteam, byOwn] = await Promise.all([
+    steam.length ? igdb('external_games', `fields uid,${seriesFields('game.')}; where external_game_source = ${STEAM_SOURCE} & uid = (${steam.map((id) => `"${id}"`)}); limit 500;`, env) : [],
+    own.length ? igdb('games', `fields ${seriesFields('')}; where id = (${own.map((id) => -id)}); limit 500;`, env) : [],
+  ]);
+  const found = [...bySteam.map((e) => toSeries(Number(e.uid), e.game)), ...byOwn.map((g) => toSeries(-g.id, g))].filter(Boolean);
+  return [...new Map(found.map((s) => [s[0], s])).values()];
 }
