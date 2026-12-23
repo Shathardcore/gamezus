@@ -631,6 +631,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .setup > :is(.picks-list, .start, [data-wait], .notice) { grid-column: 2; }
   .setup > .picks-list { grid-row: 1 / 3; }
   .setup > :is(.start, [data-wait]) { grid-row: 3 / 5; }
+  .start:not([hidden]) + [data-wait] { margin-top: 3.125rem; } /* в игре одному видны обе, строка под кнопкой */
   .setup { --row: 2.375rem; }
   .paces p { font-size: .8rem; line-height: 1.3; }
   .pick { grid-template-columns: 5rem minmax(0, 1fr); gap: .5rem; font-size: .85rem; }
