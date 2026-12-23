@@ -1,7 +1,6 @@
 // Новогоднее оформление. Живёт отдельно от игры: ничего из неё не вызывает, и игра о нём не знает.
-// Выключается в js/config.js (NEW_YEAR). Всё нарисовано точками того же размера, что рамки кнопок (--dot).
+// Выключается в js/config.js (NEW_YEAR), там же выключаются зима и колпаки в js/scene.js. Всё нарисовано точками того же размера, что рамки кнопок (--dot).
 import { NEW_YEAR } from './config.js';
-import { pixelSvg } from './sprites.js';
 
 const STEP = 50; // миллисекунд между кадрами: пиксельный снег падает шажками
 const LAMPS = ['#e6c48c', '#d98b8f', '#9cc29a', '#8db4d3'];
@@ -11,34 +10,6 @@ const PANELS = '.sheet, .invite, .scorecard, .notice';
 const LIE = 5000; // сколько миллисекунд расчищенное место остаётся чистым
 const GROW = 14000; // за сколько снег нарастает целиком
 const REACH = 4; // сколько точек в каждую сторону сметает указатель
-
-const HATS = {
-  g: { at: -3, up: 5, rows: [
-    '......rrr...',
-    '....rrrrrr..',
-    '...rrrrrrrd.',
-    '..rrdrrrrrrd',
-    '.rrdwwwwwwww',
-    'ww..ssssssss',
-    'ww..........'] },
-  a: { at: 6, up: 6, rows: [
-    '...ww...',
-    '...ww...',
-    '...rr...',
-    '..rrrd..',
-    '.rrrrrd.',
-    'wwwwwwww',
-    'ssssssss'] },
-  s: { at: 41, up: 5, rows: [
-    '...rrr....',
-    '..rrrrrr..',
-    '.rrrrrrrr.',
-    '.rrrrrdrrd',
-    'wwwwwwwdrd',
-    'sssssss.ww',
-    '........ww'] },
-};
-const pick = globalThis.NY ?? { hat: 'g', snow: 'ice' };
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const css = (node, name) => parseFloat(getComputedStyle(node).getPropertyValue(name)) || 0;
@@ -50,14 +21,6 @@ function layer(name) {
   node.setAttribute('aria-hidden', 'true');
   document.documentElement.append(node);
   return node;
-}
-
-function hat() {
-  const { at, up, rows } = HATS[pick.hat];
-  const picture = pixelSvg(rows, { r: '#c4505a', d: '#8c3444', w: '#f7f4ea', s: '#b9c3d8' }).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-  const root = document.documentElement.style;
-  root.setProperty('--ny-hat', `url("data:image/svg+xml,${encodeURIComponent(picture)}")`);
-  for (const [name, value] of Object.entries({ at, up, wide: rows[0].length, tall: rows.length })) root.setProperty(`--ny-${name}`, value);
 }
 
 // ---------- снегопад и гирлянда: позади игры, одна точка холста на одну точку рисунка ----------
@@ -157,13 +120,9 @@ function profile(length, seed, room) {
   return Array.from({ length }, (_, i) => {
     const side = Math.min(1, (Math.min(i, length - 1 - i) + 1) / 5); // к углам снега меньше
     const hill = noise(i / 9, seed) * 0.7 + noise(i / 3.5, seed + 3) * 0.3;
-    if (pick.snow === 'drips') {
-      const cell = Math.floor(i / 3);
-      return { over: Math.max(1, Math.round(side * (1 + hill * 1.2))), under: i % 3 === 2 ? 1 : 1 + Math.round(hash(cell + seed * 31) ** 1.5 * 3.4) };
-    }
     const over = Math.round(side * Math.max(0, (hill - 0.24) * 1.55) * room);
     let under = over > 1 ? 1 + Math.round(noise(i / 5, seed + 9) * 0.9) : over;
-    if (pick.snow === 'ice' && over > 0) {
+    if (over > 0) { // сосульки: посередине длиннее, по бокам короче
       const cell = Math.floor(i / 6);
       const long = 2 + Math.floor(hash(cell + seed * 17) * (room < 6 ? 1 : 4)); // в тесной вёрстке длинные закрыли бы надписи
       const from = Math.abs((i % 6) - 2);
@@ -297,7 +256,6 @@ if (NEW_YEAR) {
   style.rel = 'stylesheet';
   style.href = new URL(`../newyear.css${new URL(import.meta.url).search}`, import.meta.url); // та же ?v=, что у модуля
   style.onload = () => {
-    hat();
     const parts = [sky(), drifts()];
     let last = performance.now();
     const frame = (now) => {
