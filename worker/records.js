@@ -9,6 +9,7 @@ export const GAMES = {
   guezus: {
     board: /^((liked|similar|notes)(-hard)?|typed):(5|10|15|20|endless):(10|20|30)$/,
     avatar: (raw) => isSprite(raw),
+    photo: (raw) => typeof raw === 'string' && /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,80}$/.test(raw),
   },
 };
 const isSprite = (raw) => Number.isInteger(raw) && raw >= 0 && raw < 12;
@@ -18,6 +19,7 @@ const OPEN_ROUNDS = 100; // бесконечная игра без числа р
 const MAX_ROUNDS = 2000;
 const MAX_RECORDS = 40;
 const SHOWN = 50;
+const MAX_BOARDS = 100; // столько досок можно слить в один список
 const KEPT = 1000; // строк на доску
 const PER_MINUTE = 60;
 
@@ -46,6 +48,7 @@ export class Records {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scores (game TEXT NOT NULL, board TEXT NOT NULL, player TEXT NOT NULL, score INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, board, player));
       CREATE INDEX IF NOT EXISTS ranking ON scores (game, board, score DESC, at);`);
+    if (!this.sql.exec('PRAGMA table_info(players)').toArray().some((c) => c.name === 'photo')) this.sql.exec('ALTER TABLE players ADD COLUMN photo TEXT');
   }
 
   isBusy(address) {
@@ -67,7 +70,9 @@ export class Records {
     const player = hasKey ? await playerOf(game, key) : null;
     const action = new URL(request.url).pathname;
     if (action === '/records/top') {
-      return typeof body.board === 'string' && GAMES[game].board.test(body.board) ? reply(this.top(game, body.board, player)) : reply({ error: 'badRequest' }, 400);
+      const boards = body.boards ?? [body.board];
+      const isKnown = Array.isArray(boards) && boards.length > 0 && boards.length <= MAX_BOARDS && boards.every((b) => typeof b === 'string' && GAMES[game].board.test(b));
+      return isKnown ? reply(this.top(game, boards, player)) : reply({ error: 'badRequest' }, 400);
     }
     if (!player) return reply({ error: 'badRequest' }, 400);
     if (action === '/records/save') return this.save(game, player, body) ? reply({ ok: true }) : reply({ error: 'badRequest' }, 400);
@@ -79,13 +84,14 @@ export class Records {
     return reply({ error: 'badRequest' }, 404);
   }
 
-  save(game, player, { name: raw, avatar, records }) {
+  save(game, player, { name: raw, avatar, photo, records }) {
     const name = cleanName(raw);
     if (!name || !Array.isArray(records)) return false;
     const good = records.slice(0, MAX_RECORDS).filter((r) => isPlausible(game, r ?? undefined));
     const known = this.sql.exec('SELECT id FROM players WHERE id = ?', player).toArray().length > 0;
     if (!good.length && !known) return true; // показывать пока нечего
-    this.sql.exec('INSERT INTO players VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar', player, name, JSON.stringify(GAMES[game].avatar(avatar) ? avatar : null));
+    this.sql.exec('INSERT INTO players (id, name, avatar, photo) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar, photo = excluded.photo',
+      player, name, JSON.stringify(GAMES[game].avatar(avatar) ? avatar : null), GAMES[game].photo?.(photo) ? photo : null);
     for (const { board, score } of good) {
       this.sql.exec('INSERT INTO scores VALUES (?, ?, ?, ?, ?) ON CONFLICT (game, board, player) DO UPDATE SET score = excluded.score, at = excluded.at WHERE excluded.score > score', game, board, player, score, Date.now());
       this.sql.exec('DELETE FROM scores WHERE rowid IN (SELECT rowid FROM scores WHERE game = ? AND board = ? ORDER BY score DESC, at LIMIT -1 OFFSET ?)', game, board, KEPT);
@@ -93,9 +99,13 @@ export class Records {
     return true;
   }
 
-  top(game, board, player) {
-    const list = this.sql.exec('SELECT player, name, avatar, score FROM scores JOIN players ON id = player WHERE game = ? AND board = ? ORDER BY score DESC, at', game, board).toArray()
-      .map((r, i) => ({ place: i + 1, name: r.name, avatar: JSON.parse(r.avatar), score: r.score, me: r.player === player }));
+  /** Доски сливаются в один список: у игрока одна строка с лучшим счётом, в board видно, где он набран. */
+  top(game, wanted, player) {
+    const seen = new Set();
+    const list = this.sql.exec(`SELECT player, name, avatar, photo, score, board FROM scores JOIN players ON id = player
+      WHERE game = ? AND board IN (SELECT value FROM json_each(?)) ORDER BY score DESC, at`, game, JSON.stringify(wanted)).toArray()
+      .filter((r) => !seen.has(r.player) && seen.add(r.player))
+      .map((r, i) => ({ place: i + 1, name: r.name, avatar: JSON.parse(r.avatar), photo: r.photo, score: r.score, board: r.board, me: r.player === player }));
     const { me: _, ...mine } = list.find((r) => r.me) ?? {};
     const boards = this.sql.exec('SELECT board, COUNT(*) AS n FROM scores WHERE game = ? GROUP BY board', game).toArray().map((r) => [r.board, r.n]);
     return { rows: list.slice(0, SHOWN), me: mine.place ? mine : null, total: list.length, boards };

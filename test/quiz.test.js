@@ -564,7 +564,7 @@ test('посредник: ачивки игры и сколько открыл �
 function recordsApi() {
   const db = new DatabaseSync(':memory:');
   const exec = (query, ...values) => {
-    if (!values.length && query.includes(';')) return db.exec(query);
+    if (/^(CREATE|ALTER)/.test(query)) return db.exec(query);
     const rows = db.prepare(query).all(...values);
     return { toArray: () => rows };
   };
@@ -590,7 +590,7 @@ test('таблица рекордов: место, лучший результа
   assert.deepEqual(top.rows, [
     { place: 1, name: 'Борис', avatar: 3, score: 500, me: false },
     { place: 2, name: 'Анна', avatar: 3, score: 300, me: true },
-    { place: 3, name: 'Вера', avatar: null, score: 300, me: false }]);
+    { place: 3, name: 'Вера', avatar: null, score: 300, me: false }].map((r) => ({ ...r, photo: null, board })));
   assert.deepEqual([top.me.place, top.total, top.boards], [2, 3, [[board, 3]]]);
   assert.ok(!JSON.stringify(top).includes('aaaa')); // секрет игрока наружу не выходит
   assert.deepEqual((await ask('top', { game: 'guezus', board: 'liked:5:20' })).rows, []);
@@ -625,4 +625,20 @@ test('таблица рекордов: невозможное не приним�
   let last;
   for (let i = 0; i < 61; i++) last = await ask('top', { game: 'gamezus', board: 'shot:hits::5:30' }, { ip: '2.2.2.2' });
   assert.equal(last.status, 429);
+});
+
+test('таблица рекордов: доски сливаются, фото только с адресов Spotify', async () => {
+  const ask = recordsApi();
+  const game = 'guezus';
+  const photo = `https://i.scdn.co/image/${'ab'.repeat(20)}`;
+  const save = (key, records, extra) => ask('save', { game, key, name: key[0], avatar: 1, records, ...extra });
+  await save(keyOf('a'), [{ board: 'liked:5:20', score: 700 }, { board: 'liked-hard:20:10', score: 900 }], { photo });
+  await save(keyOf('b'), [{ board: 'liked:5:20', score: 750 }], { photo: 'https://evil.example/image/abababababababababababab' });
+  const boards = ['liked:5:20', 'liked-hard:20:10', 'liked:10:20'];
+  const { rows, me, total } = await ask('top', { game, boards, key: keyOf('b') });
+  assert.deepEqual(rows.map((r) => [r.name, r.score, r.board, r.photo]), [['a', 900, 'liked-hard:20:10', photo], ['b', 750, 'liked:5:20', null]]);
+  assert.deepEqual([me.place, me.board, total], [2, 'liked:5:20', 2]);
+  await save(keyOf('a'), []); // без photo прежнее фото стирается, рекорды остаются
+  assert.deepEqual((await ask('top', { game, boards })).rows.map((r) => [r.score, r.photo]), [[900, null], [750, null]]);
+  for (const bad of [[], ['x'], 'liked:5:20', Array(101).fill('liked:5:20')]) assert.equal((await ask('top', { game, boards: bad })).status, 400);
 });
