@@ -4,7 +4,7 @@ import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo, VERSION } from './net.js';
 import { createScene } from './scene.js';
-import { SPRITE_COUNT, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
+import { SPRITE_COUNT, heartOutline, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
 
 const app = document.getElementById('app');
@@ -296,31 +296,28 @@ addEventListener('appinstalled', () => {
 });
 
 function installHint() {
-  const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !navigator.install && !isApple) });
-  if (box.hidden) return box;
-  const steps = el('p.notice', { hidden: true }, t('installSteps'));
-  box.append(el('button.btn.quiet.slim', { type: 'button', onclick: async () => {
+  return el('button', { type: 'button', 'data-install': '', 'aria-label': t('install'), hidden: installed || (!installEvent && !navigator.install && !isApple), onclick: async (e) => {
     if (navigator.install) {
       // Событие приходит не всегда, а этот вызов откроет окно установки или уже установленную игру.
       try {
         await navigator.install();
-      } catch (e) {
-        if (e.name === 'AbortError') return; // игрок передумал
-        console.warn('install', e);
+      } catch (error) {
+        if (error.name === 'AbortError') return; // игрок передумал
+        console.warn('install', error);
         toast(t('installFailed'));
       }
       return;
     }
     if (!installEvent) {
-      steps.hidden = !steps.hidden;
+      toast(t('installSteps'));
       return;
     }
+    const button = e.currentTarget;
     installEvent.prompt();
     await installEvent.userChoice;
     installEvent = null; // одно событие работает один раз
-    box.replaceWith(installHint());
-  } }, t('install')), steps);
-  return box;
+    button.replaceWith(installHint());
+  } }, t('app'));
 }
 
 const legal = () => el('p.legal', t('privacy'), ' ', t('legal'));
@@ -450,11 +447,12 @@ function home() {
   cover(
     back,
     el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
-    library ? el('p.row.small', el('span', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
-      el('button.btn.quiet.slim', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
-      el('button.btn.quiet.slim', { type: 'button', onclick: forget }, t('logout')))
-      : connected() && el('button.btn.quiet.slim', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')),
-    installHint());
+    el('div.account', library && el('p', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
+      el('div.seg',
+        library && el('button', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
+        library && el('button', { type: 'button', onclick: forget }, t('logout')),
+        !library && connected() && el('button', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')),
+        installHint())));
 }
 
 // ---------- комната ----------
@@ -534,12 +532,12 @@ function lobby(fresh) {
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
             el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b'), el('span')))),
-          el('div.toggles', (state.solo ? ['hard'] : ['hard', 'duel']).map((id) =>
-            el(`button.toggle.${id}`, { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', [id]: !state.settings[id] }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(id)), t(`${id}About`))))),
+          el('button.toggle.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('hard')), t('hardAbout'))),
           settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
           settingRow('art', ARTS, t('pictures'), t),
-          settingRow('rounds', ROUNDS, t('rounds')),
-          settingRow('hearts', HEARTS, t('hearts')),
+          el('div.pick', el('span', { 'data-length': '' }), segment('rounds', ROUNDS), segment('hearts', HEARTS),
+            !state.solo && el('button.knockout', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', t('duel'))),
+            el('p', { 'data-duel': '' }, t('duelAbout'))),
           settingRow('seconds', SECONDS, t('secondsToAnswer')),
           el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
           el('p', { 'data-wait': '' })),
@@ -554,10 +552,17 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String((only ? 'ours' : String(b.dataset.set === 'pace' ? pace() : state.settings[b.dataset.set])) === b.dataset.value));
     b.disabled = !state.isHost || only;
   }
-  $('[data-set=rounds]').closest('.pick').hidden = isDuel() || isEndless();
-  $('[data-set=hearts]').closest('.pick').hidden = !isDuel();
-  $('.duel')?.setAttribute('aria-checked', String(isDuel()));
-  if ($('.duel')) $('.duel').disabled = !state.isHost;
+  $('[data-length]').textContent = t(isDuel() ? 'hearts' : 'rounds');
+  $('[data-length]').parentNode.hidden = isEndless();
+  $('[data-set=rounds]').parentNode.hidden = isDuel();
+  $('[data-set=hearts]').parentNode.hidden = !isDuel();
+  $('[data-duel]').hidden = !isDuel();
+  const duel = $('.knockout');
+  if (duel) {
+    duel.setAttribute('aria-checked', String(isDuel()));
+    duel.disabled = !state.isHost;
+    duel.firstChild.innerHTML = isDuel() ? heartSvg(true) : heartOutline;
+  }
   for (const b of app.querySelectorAll('.mode')) {
     b.children[1].textContent = t(modeText(b.dataset.value));
     b.children[2].textContent = t(aboutText(b.dataset.value));

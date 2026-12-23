@@ -96,3 +96,5 @@ export const stateSvg = (done) => pixelSvg(done ? CHECK : DOTS, done ? { k: '#26
 
 /** Сердечко здоровья, полное или потерянное. */
 export const heartSvg = (full) => pixelSvg(HEART, full ? { k: '#1d2233', r: '#e07f86', w: '#f6cfc9' } : { k: '#1d2233', r: '#414b69', w: '#414b69' });
+/** Выключенная дуэль: одни контуры, чтобы сердечко было видно на тёмном. */
+export const heartOutline = pixelSvg(HEART, { k: '#b9bdd4', r: '#262d42', w: '#262d42' });
