@@ -26,7 +26,7 @@
   color-scheme: dark;
 }
 /* Углы срезаны на одну точку: четыре тени без размытия вместо рамки. */
-.btn, input, .seg, .knockout, .mode, .answer, .hints li, .sent, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .burst {
+.btn, input, .seg, .knockout, .mode, .answer, .hints li, .sent, .sheet, .invite, select, .scorecard, .notice, .frame, dialog, #toast, .burst {
   --edge: var(--deep);
   box-shadow: 0 calc(var(--dot) * -1) var(--edge), 0 var(--dot) var(--edge), calc(var(--dot) * -1) 0 var(--edge), var(--dot) 0 var(--edge);
 }
@@ -107,6 +107,24 @@ input::placeholder { color: #9298b3; }
 dialog { width: min(27.5rem, 100vw - 2.5rem); padding: 1.375rem; border: 0; background: var(--panel); color: var(--text); }
 dialog[open] { display: grid; gap: 1rem; }
 dialog::backdrop { background: #151927b8; }
+
+/* Таблица рекордов: окно всегда одного размера, прокручивается только список */
+dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - 2rem); max-height: none; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+.top .row { flex-wrap: nowrap; align-items: center; justify-content: space-between; }
+.top .row > .btn { flex: none; }
+.top .row > p:not(.big) { font-size: .9rem; line-height: 1.3; color: var(--soft); }
+select { width: 100%; min-height: 2.75rem; padding: 0 .75rem; border: 0; border-radius: 0; background: var(--deep); color: var(--text); font: 500 max(16px, 1rem)/1.2 Onest, system-ui, sans-serif; text-overflow: ellipsis; cursor: pointer; }
+.toplist { position: relative; display: grid; min-height: 0; }
+.topnote { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--soft); }
+.topnote[hidden] { display: none; }
+.tops { list-style: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--lifted) transparent; }
+.tops li { display: flex; align-items: center; gap: .75rem; padding: .4375rem .75rem .4375rem .25rem; border-bottom: .125rem solid var(--raised); }
+.tops .place { flex: none; width: 2.25rem; text-align: right; font: 400 .9rem/1 var(--head); color: var(--soft); }
+.tops li:first-child .place { color: var(--sand); }
+.tops .ava { width: 2.25rem; height: 2.25rem; }
+.tops .who { flex: 1; }
+.tops b { font: 400 .95rem/1 var(--head); }
+.tops .me { background: var(--raised); }
 
 /* Страницы */
 .page { max-width: 90rem; grid-template-columns: minmax(0, 1fr); margin: 0 auto; padding: 0 max(1.5rem, env(safe-area-inset-right)) calc(2rem + env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left)); display: grid; gap: 1.5rem; align-content: start; }

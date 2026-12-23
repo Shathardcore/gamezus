@@ -3,6 +3,7 @@ import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo, VERSION } from './net.js';
+import { forgetMe, saveRecords, topOf } from './records.js';
 import { createScene } from './scene.js';
 import { SPRITE_COUNT, heartOutline, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
@@ -55,11 +56,13 @@ const store = {
   },
 };
 
+const randomKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
 function playerId() {
   let id = null;
   try { id = sessionStorage.getItem('gamezus.player'); } catch { /* приватный режим */ }
   if (!id) {
-    id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    id = randomKey();
     try { sessionStorage.setItem('gamezus.player', id); } catch { /* приватный режим */ }
   }
   return id;
@@ -525,7 +528,7 @@ function lobby(fresh) {
     app.replaceChildren(
       bar(),
       state.solo
-        ? el('section.invite', el('p.big', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
+        ? el('section.invite', el('p.big', t('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
         : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
@@ -605,12 +608,112 @@ const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 
 const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 function saveRecord() {
   const { mode } = state.settings;
-  const [{ score }] = state.players;
-  if (score > record(mode)) store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
+  const [{ score, stats }] = state.players;
+  if (score <= record(mode)) return Promise.resolve();
+  const board = recordKey(mode);
+  store.set('records2', { ...store.get('records2'), [board]: score });
+  store.set('recordRounds', { ...store.get('recordRounds'), [board]: stats.total });
+  return publish(board);
 }
 /** Бесконечную игру можно бросить в любой момент: набранное идёт в рекорд. */
 function keepEndless() {
-  if (state?.solo && isEndless() && ['loading', 'play', 'reveal'].includes(state.phase)) saveRecord();
+  if (state?.solo && isEndless() && ['loading', 'play', 'reveal'].includes(state.phase)) saveRecord().catch((e) => console.warn('records', e));
+}
+
+// ---------- онлайн-таблица рекордов ----------
+
+const isPublic = () => store.get('public') === true; // имя видно всем, поэтому в таблицу только с согласия
+
+/** Секрет этого браузера: по нему посредник узнаёт свою строку игрока. */
+function recordsKey() {
+  if (!store.get('recordsKey')) store.set('recordsKey', randomKey());
+  return store.get('recordsKey');
+}
+
+/** Шлём все рекорды с устройства, нужный первым: что не дошло из-за связи, дойдёт в следующий раз. */
+async function publish(first) {
+  if (!isPublic() || !connected()) return;
+  const [me] = state.players;
+  const rounds = store.get('recordRounds') ?? {};
+  const records = Object.entries(store.get('records2') ?? {}).filter(([, score]) => score > 0).map(([board, score]) => ({ board, score, rounds: rounds[board] }));
+  records.sort((a, b) => (b.board === first) - (a.board === first));
+  await saveRecords(recordsKey(), me, records);
+}
+
+/** Доска словами: «Скриншот, Хиты Steam, хард, 5 раундов, 30 с». */
+function boardName(board) {
+  const [mode, source, hard, length, extra] = board.split(':');
+  const isCalmBoard = length === 'calm';
+  return [t(isCalmBoard && mode === 'shot' ? 'tiles' : mode), t(source === 'ours' ? 'mine' : source), hard && t('hard').toLowerCase(),
+    ...(isCalmBoard ? [t('calm').toLowerCase(), extra && t(extra).toLowerCase()] : [length === 'endless' ? t('endless').toLowerCase() : t('nRounds', { n: Number(length) }), t('seconds', { n: extra })])].filter(Boolean).join(', ');
+}
+
+/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. */
+function openTop() {
+  const current = recordKey(state.settings.mode);
+  const list = el('ol.tops');
+  const note = el('p.topnote', { role: 'status' });
+  const picker = el('select', { 'aria-label': t('mode'), onchange: () => load() }, el('option', { value: current }, boardName(current)));
+  const action = el('button.btn.slim', { type: 'button', onclick: toggle });
+  const about = el('p');
+  const row = (r) => el(r.me ? 'li.me' : 'li', el('span.place', String(r.place)), avatar({ ...r, color: r.place % 8 }), el('span.who', el('span.nick', { title: r.name }, r.name), r.me && el('small', t('you'))), el('b', String(r.score)));
+  const say = (text) => {
+    note.textContent = text;
+    note.hidden = !text;
+  };
+
+  let asked = 0;
+  async function load() {
+    const mine = ++asked;
+    try {
+      const { rows, me, boards } = await topOf(picker.value, isPublic() ? recordsKey() : undefined);
+      if (mine !== asked) return; // уже выбрали другую доску
+      const chosen = picker.value;
+      const others = boards.map(([board]) => board).filter((board) => board !== current);
+      picker.replaceChildren(...[current, ...others].map((board) => el('option', { value: board, selected: board === chosen }, boardName(board))));
+      list.replaceChildren(...rows.map(row), ...(me && !rows.some((r) => r.me) ? [row({ ...me, me: true })] : []));
+      list.scrollTop = 0;
+      say(rows.length ? '' : t('emptyTop'));
+    } catch (e) {
+      if (mine !== asked) return;
+      console.warn('records', e);
+      list.replaceChildren();
+      say(t('topFailed'));
+    }
+  }
+
+  function showAction() {
+    action.textContent = t(isPublic() ? 'leaveTop' : 'joinTop');
+    action.classList.toggle('quiet', isPublic());
+    about.textContent = t(isPublic() ? 'inTop' : 'joinTopAbout');
+  }
+
+  async function toggle() {
+    action.disabled = true;
+    const joining = !isPublic();
+    try {
+      store.set('public', joining);
+      await (joining ? publish(current) : forgetMe(recordsKey()));
+    } catch (e) {
+      console.warn('records', e);
+      store.set('public', !joining);
+      toast(t('topFailed'));
+    }
+    action.disabled = false;
+    showAction();
+    load();
+  }
+
+  const box = el('dialog.top', { 'aria-labelledby': 'top', onclose: () => box.remove() },
+    el('div.row', el('p.big', { id: 'top' }, t('leaderboard')), el('button.btn.quiet.slim', { type: 'button', onclick: () => box.close() }, t('close'))),
+    picker,
+    el('div.toplist', note, list),
+    el('div.row', about, action));
+  say(t('loadingTop'));
+  showAction();
+  document.body.append(box);
+  box.showModal();
+  load();
 }
 
 function nameLines(p, ...details) {
@@ -1136,9 +1239,17 @@ function final(fresh) {
   if (state.solo) {
     const [{ score, stats }] = state.players;
     const best = record(state.settings.mode);
-    saveRecord();
+    const saved = saveRecord();
     const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
       : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
+    const place = score > best && isPublic() && connected() && el('dd', '…'); // строка стоит сразу, чтобы экран потом не сдвинулся
+    saved.then(() => place && topOf(recordKey(state.settings.mode), recordsKey()))
+      .then((top) => place && (place.textContent = top.me ? String(top.me.place) : t('none')))
+      .catch((e) => {
+        console.warn('records', e);
+        if (place) place.textContent = t('none');
+      });
+    if (connected()) again.append(el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')));
     const fact = (name, value) => el('div', el('dt', name), el('dd', value));
     app.replaceChildren(bar(), el('section.results',
       el('h1', t('nPoints', { n: score })), note && el('p.lead', note), notice,
@@ -1146,7 +1257,8 @@ function final(fresh) {
         fact(t('mode'), modeName()),
         fact(t('guessed'), `${stats.right}/${stats.total}`),
         fact(t('bestStreak'), String(stats.best)),
-        fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs))), markRow(stats.marks)),
+        fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
+        place && el('div', el('dt', t('topPlace')), place)), markRow(stats.marks)),
       again), playedList());
     return;
   }
