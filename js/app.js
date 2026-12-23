@@ -41,6 +41,13 @@ function el(spec, ...rest) {
   return node;
 }
 
+/** Надпись, которая занимает место самого длинного из своих переводов: при смене языка меняется только текст, соседи стоят. */
+const steady = (text) => {
+  const [a, b] = Object.keys(LANGS).filter((code) => code !== getLang()).map(text);
+  return el('span.steady', { 'data-a': a, 'data-b': b }, el('span', text(getLang())));
+};
+const same = (key, values) => steady((code) => t(key, values, code));
+
 let toastTimer;
 function toast(text) {
   toastBox.textContent = text;
@@ -239,7 +246,7 @@ function soundSwitch() {
     store.set('muted', !isMuted());
     e.currentTarget.setAttribute('aria-pressed', String(!isMuted()));
     sounds.press();
-  } }, t('sound'));
+  } }, same('sound'));
 }
 
 /** Рисунок из sprites.js. Внутри только наши точки, чужого текста там нет. */
@@ -280,8 +287,8 @@ function cover(...content) {
   app.className = 'cover';
   app.replaceChildren(
     backdrop,
-    el('header.masthead', el('div.strip', el('span', t('issue')), langSwitch()), el('h1', logo())),
-    el('section.sheet', el('p.lead', t('lead')), content));
+    el('header.masthead', el('div.strip', el('span', same('issue')), langSwitch()), el('h1', logo())),
+    el('section.sheet', el('p.lead', same('lead')), content));
   fit();
 }
 
@@ -322,10 +329,10 @@ function installHint() {
     await installEvent.userChoice;
     installEvent = null; // одно событие работает один раз
     button.replaceWith(installHint());
-  } }, t('install'));
+  } }, same('install'));
 }
 
-const legal = () => el('p.legal', t('privacy'), ' ', t('legal'));
+const legal = () => el('p.legal', steady((code) => `${t('privacy', {}, code)} ${t('legal', {}, code)}`));
 
 function loginScreen(error) {
   redraw = () => loginScreen(error);
@@ -333,9 +340,9 @@ function loginScreen(error) {
   const guestButton = (kind) => el(kind, { type: 'button', onclick: () => {
     store.set('guest', true);
     home();
-  } }, t('playAsGuest'));
+  } }, same('playAsGuest'));
   if (!connected()) {
-    cover(el('p', t('notConnected')), guestButton('button.btn'), legal());
+    cover(el('p', same('notConnected')), guestButton('button.btn'), legal());
     return;
   }
   cover(
@@ -343,11 +350,11 @@ function loginScreen(error) {
     el('button.btn', { type: 'button', onclick: () => {
       try { sessionStorage.setItem('gamezus.room', invitedTo()); } catch { /* приватный режим */ }
       location.assign(loginUrl(location.origin + location.pathname));
-    } }, t('steamLogin')),
+    } }, same('steamLogin')),
     el('form.row.join', { onsubmit: (e) => {
       e.preventDefault();
       connectProfile(profile.value.trim());
-    } }, el('label.field', t('profileLink'), profile), el('button.btn.quiet', { type: 'submit' }, t('connect'))),
+    } }, el('label.field', same('profileLink'), profile), el('button.btn.quiet', { type: 'submit' }, same('connect'))),
     guestButton('button.btn.quiet.slim'),
     installHint(), legal());
 }
@@ -371,7 +378,7 @@ async function refreshLibrary() {
   keepLibrary(fresh);
   if (link) introduce();
   const count = app.querySelector('[data-library]');
-  if (count) count.textContent = t('fromSteam', { n: library.games.length });
+  if (count) count.replaceChildren(same('fromSteam', { n: library.games.length }));
 }
 
 async function connectProfile(user) {
@@ -438,11 +445,11 @@ function home() {
     e.preventDefault();
     action();
   } });
-  const join = el('div.row.join', el('label.field', t('roomCode'), code), el(invited ? 'button.btn' : 'button.btn.quiet', { type: invited ? 'submit' : 'button', ...(!invited && { onclick: goJoin }) }, t('join')));
-  const create = el('div.row', el(invited ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', ...(invited && { onclick: goCreate }) }, t('createRoom')),
-    el('button.btn.quiet', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo')));
+  const join = el('div.row.join', el('label.field', same('roomCode'), code), el(invited ? 'button.btn' : 'button.btn.quiet', { type: invited ? 'submit' : 'button', ...(!invited && { onclick: goJoin }) }, same('join')));
+  const create = el('div.row', el(invited ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', ...(invited && { onclick: goCreate }) }, same('createRoom')),
+    el('button.btn.quiet', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, same('playSolo')));
   const seat = fresh(store.get('seat'));
-  const back = seat && el('button.btn', { type: 'button', 'data-back': '', onclick: () => comeBack(seat) }, t('backToRoom', { code: seat.code }));
+  const back = seat && el('button.btn', { type: 'button', 'data-back': '', onclick: () => comeBack(seat) }, same('backToRoom', { code: seat.code }));
   const forget = () => {
     if (store.get('name') === steamName()) store.set('name', null);
     library = null;
@@ -454,16 +461,16 @@ function home() {
   };
   cover(
     back,
-    el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
+    el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', same('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
     connected() && el('button.btn.quiet.slim', { type: 'button', 'data-top': '', onclick: () => {
       if (name.value.trim()) store.set('name', name.value.trim());
       openTop();
-    } }, t('leaderboard')),
-    el('div.account', library && el('p', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
+    } }, same('leaderboard')),
+    el('div.account', library && el('p', { 'data-library': '' }, same('fromSteam', { n: library.games.length })),
       el('div.seg',
-        library && el('button', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
-        library && el('button', { type: 'button', onclick: forget }, t('leaveSteam')),
-        !library && connected() && el('button', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')))),
+        library && el('button', { type: 'button', onclick: () => connectProfile(library.id) }, same('refresh')),
+        library && el('button', { type: 'button', onclick: forget }, same('leaveSteam')),
+        !library && connected() && el('button', { type: 'button', onclick: () => loginScreen() }, same('connectSteam')))),
     el('div.account', el('div.seg', installHint())));
 }
 
@@ -541,27 +548,27 @@ function lobby(fresh) {
     app.replaceChildren(
       bar(),
       state.solo
-        ? el('section.invite', el('p.big', t('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
-        : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, t('logout'))),
+        ? el('section.invite', el('p.big', same('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: openTop }, same('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, same('toHome')))
+        : el('section.invite', el('div.codebox', el('span', same('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, same('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, same('logout'))),
       el('div.lobby',
         el('section.setup',
-          state.solo && el('div.paces', el('h2', t('howToPlay')), segment('pace', PACES, t), el('div', PACES.map((id) => el('p', { 'data-about': id }, t(`${id}About`))))),
-          el('h2', t('mode')),
+          state.solo && el('div.paces', el('h2', same('howToPlay')), segment('pace', PACES, same), el('div', PACES.map((id) => el('p', { 'data-about': id }, same(`${id}About`))))),
+          el('h2', same('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
             el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b'), el('span')))),
           el('p.about', { 'aria-hidden': 'true' }), // на телефоне описание одно, у выбранного режима
           // Строк всегда поровну и одной высоты: что ни выбери, ничего не сдвигается.
           el('div.picks-list',
-            settingRow('hard', t('difficulty'), segment('hard', [false, true], (hard) => t(hard ? 'hardAbout' : 'normal'))),
-            settingRow('source', t('source'), segment('source', SOURCES.filter((id) => id !== 'world' || connected()), (id) => t(id === 'ours' && state.solo ? 'mine' : id))),
-            settingRow('length', '', segment('rounds', ROUNDS), segment('hearts', HEARTS), !state.solo && segment('teams', [0, ...Object.keys(TEAMS).map(Number)], (n) => (n ? String(n) : t('noTeams'))), state.solo
+            settingRow('hard', same('difficulty'), segment('hard', [false, true], (hard) => same(hard ? 'hardAbout' : 'normal'))),
+            settingRow('source', same('source'), segment('source', SOURCES.filter((id) => id !== 'world' || connected()), (id) => same(id === 'ours' && state.solo ? 'mine' : id))),
+            settingRow('length', '', segment('rounds', ROUNDS), segment('hearts', HEARTS), !state.solo && segment('teams', [0, ...Object.keys(TEAMS).map(Number)], (n) => (n ? String(n) : same('noTeams'))), state.solo
               ? el('div.seg.still', { 'data-lives': '', role: 'img', 'aria-label': '3' }, [1, 2, 3].map(() => drawing('i', heartSvg(true))))
-              : el('button.knockout', { type: 'button', role: 'switch', title: t('duelAbout'), onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', t('duel')))),
-            settingRow('extra', '', segment('seconds', SECONDS), segment('art', ARTS, t), el('div.seg.still', { 'data-clues': '' }, t('onlyAchievements')))),
-          el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
+              : el('button.knockout', { type: 'button', role: 'switch', title: t('duelAbout'), onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', same('duel')))),
+            settingRow('extra', '', segment('seconds', SECONDS), segment('art', ARTS, same), el('div.seg.still', { 'data-clues': '' }, same('onlyAchievements')))),
+          el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, same('start')),
           el('p', { 'data-wait': '' }),
           el('p.notice', { role: 'alert', 'data-notice': '' })),
-        el('section.crew', el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }))));
+        el('section.crew', el('h2', same(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }))));
   }
   const $ = (s) => app.querySelector(s);
   const notice = $('[data-notice]');
@@ -578,15 +585,15 @@ function lobby(fresh) {
     b.disabled = !state.isHost || (rivalry && ['source', 'hard'].includes(set));
   }
   const show = (selector, on) => ($(selector).closest('.seg').hidden = !on);
-  $('[data-row=length] > span').textContent = t(isField() ? 'teams' : isDuel() || isEndless() ? 'hearts' : 'rounds');
+  $('[data-row=length] > span').replaceChildren(same(isField() ? 'teams' : isDuel() || isEndless() ? 'hearts' : 'rounds'));
   show('[data-set=rounds]', !isDuel() && !isEndless() && !isField());
   show('[data-set=hearts]', isDuel());
   const arty = isCalm() && state.settings.mode !== 'clues';
-  $('[data-row=extra] > span').textContent = t(isCalm() ? 'pictures' : 'secondsToAnswer');
+  $('[data-row=extra] > span').replaceChildren(same(isCalm() ? 'pictures' : 'secondsToAnswer'));
   show('[data-set=seconds]', !isCalm());
   show('[data-set=art]', arty);
   show('[data-clues]', isCalm() && !arty);
-  $('.setup > .about').textContent = t(aboutText(state.settings.mode));
+  $('.setup > .about').replaceChildren(same(aboutText(state.settings.mode)));
   if (state.solo) {
     show('[data-lives]', isEndless());
     for (const p of app.querySelectorAll('[data-about]')) p.classList.toggle('on', p.dataset.about === pace());
@@ -599,21 +606,21 @@ function lobby(fresh) {
     duel.firstChild.innerHTML = isDuel() ? heartSvg(true) : heartOutline;
   }
   for (const b of app.querySelectorAll('.mode')) {
-    b.children[1].textContent = t(modeText(b.dataset.value));
-    b.children[2].textContent = t(aboutText(b.dataset.value));
+    b.children[1].replaceChildren(same(modeText(b.dataset.value)));
+    b.children[2].replaceChildren(same(aboutText(b.dataset.value)));
   }
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
-  $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
+  $('[data-wait]').replaceChildren(same('waitStart', { name: state.players.find((p) => p.host)?.name }));
   if (state.solo) {
     const table = tableNow();
     const isShared = Boolean(table) && online.joined() && connected();
     if (isShared) online.seen();
     $('[data-wait]').hidden = false;
-    $('[data-wait]').textContent = t(table ? (!isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop') : isEndless() ? 'needSeconds' : 'needRounds', RULE);
+    $('[data-wait]').replaceChildren(same(table ? (!isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop') : isEndless() ? 'needSeconds' : 'needRounds', RULE));
     $('[data-wait]').classList.toggle('counted', Boolean(table));
     const own = TABLES.filter(bestIn);
-    $('[data-people]').replaceChildren(...own.map((id) => el('li', el('span.who', t(id)), el('b', String(bestIn(id))))), own.length ? '' : el('li', el('span.who', t('notYet'))));
+    $('[data-people]').replaceChildren(...own.map((id) => el('li', el('span.who', same(id)), el('b', String(bestIn(id))))), own.length ? '' : el('li', el('span.who', same('notYet'))));
     return;
   }
   const seats = MAX_PLAYERS - state.players.length;
@@ -781,7 +788,7 @@ function avatar(p) {
   const face = el(`span.ava.c${p.color}`, { 'aria-hidden': 'true' });
   const letter = () => face.replaceChildren([...p.name][0]?.toUpperCase() ?? '?');
   if (typeof p.avatar === 'number') face.innerHTML = spriteSvg(p.avatar);
-  else if (p.avatar) face.append(el('img', { src: p.avatar, alt: '', referrerpolicy: 'no-referrer', onerror: letter }));
+  else if (p.avatar) face.append(el('img', { src: p.avatar, alt: '', decoding: 'sync', referrerpolicy: 'no-referrer', onerror: letter }));
   else letter();
   return face;
 }
@@ -842,6 +849,7 @@ function fit() {
 new ResizeObserver(fit).observe(app);
 addEventListener('resize', fit);
 document.fonts?.ready.then(fit);
+document.fonts?.addEventListener?.('loadingdone', fit); // буквы другого языка приходят отдельным файлом
 
 // ---------- картинка раунда ----------
 

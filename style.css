@@ -62,6 +62,12 @@ button:disabled { cursor: default; }
 .tabbing :is(.btn, input, .knockout, .mode, .answer):focus-visible { outline: none; --edge: var(--sky); }
 .tabbing .seg button:focus-visible { outline-offset: -.1875rem; } /* клавиши стоят вплотную, рамка внутри */
 .tabbing .seg button[aria-pressed=true]:focus-visible { outline-color: var(--deep); }
+/* Надпись на трёх языках друг на друге, виден один: место занимает самый длинный перевод (steady в app.js) */
+.steady { display: grid; }
+.steady > span, .steady::before, .steady::after { grid-area: 1 / 1; }
+.steady::before { content: attr(data-a); visibility: hidden; }
+.steady::after { content: attr(data-b); visibility: hidden; }
+button > .steady, .mode > b > .steady { align-items: center; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .btn { min-height: 3.125rem; padding: .5rem 1.375rem; background: linear-gradient(var(--rust), var(--rust)) bottom / 100% var(--dot) no-repeat var(--sand); color: var(--deep); font: 400 .85rem/1.4 var(--head); }
@@ -100,7 +106,7 @@ input::placeholder { color: #9298b3; }
 
 /* Главная */
 .cover { position: relative; min-height: 100dvh; display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); isolation: isolate; touch-action: manipulation; }
-.backdrop { position: absolute; inset: 0; z-index: -1; }
+.backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
 .backdrop canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
 .masthead { padding: var(--top) max(1.75rem, env(safe-area-inset-right)) 0 max(1.75rem, env(safe-area-inset-left)); }
 .masthead .logo { width: min(100%, 38.75rem); margin-top: .625rem; }
@@ -193,8 +199,8 @@ dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - var(--
 .mode { display: grid; grid-template-columns: 3.75rem 1fr; gap: 0 .875rem; align-content: center; min-height: 5.5rem; padding: .75rem .875rem; text-align: left; background: var(--panel); line-height: 1.25; }
 .mode i { grid-row: 1 / 3; align-self: center; }
 .mode i svg { display: block; width: 3.75rem; height: 3.75rem; }
-.mode b { font: 400 .85rem/1.35 var(--head); align-self: end; margin-bottom: .3125rem; }
-.mode span { font-size: .9rem; color: var(--soft); }
+.mode > b { font: 400 .85rem/1.35 var(--head); align-self: end; margin-bottom: .3125rem; }
+.mode > span { font-size: .9rem; color: var(--soft); }
 .mode:hover:not(:disabled, [aria-pressed=true]) { background: var(--raised); }
 .mode[aria-pressed=true] { background: var(--raised); --edge: var(--sand); }
 .paces { display: grid; gap: .875rem; }
@@ -586,8 +592,8 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .modes { gap: .75rem; }
   .mode { grid-template-columns: 2.5rem 1fr; min-height: 4.25rem; padding: .375rem .75rem; }
   .mode i svg { width: 2.5rem; height: 2.5rem; }
-  .mode b { font-size: .75rem; margin-bottom: .1875rem; }
-  .mode span { font-size: .82rem; }
+  .mode > b { font-size: .75rem; margin-bottom: .1875rem; }
+  .mode > span { font-size: .82rem; }
   .picks-list { gap: .5rem; }
   .start { min-height: 3.125rem; }
   /* Итоги: слева результат, справа игры партии. */
@@ -681,15 +687,15 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .mode { grid-template-columns: 2rem minmax(0, 1fr); gap: 0 .5rem; min-height: 3rem; padding: .25rem .5rem; }
   .mode i { grid-row: 1; }
   .mode i svg { width: 2rem; height: 2rem; }
-  .mode b { font-size: clamp(.58rem, 2.7vw, .72rem); align-self: center; margin: 0; overflow-wrap: anywhere; }
-  .mode span { display: none; }
+  .mode > b { font-size: clamp(.58rem, 2.7vw, .72rem); align-self: center; margin: 0; overflow-wrap: anywhere; }
+  .mode > span { display: none; }
   .setup > .about { display: block; min-height: 2.7em; font-size: .82rem; line-height: 1.35; color: var(--soft); }
 }
 @media (max-width: 640px) and (max-height: 640px) {
   .sheet .lead, .setup h2 { display: none; }
 }
 @media (min-width: 641px) and (max-width: 900px) and (max-height: 640px) {
-  .mode b { font-size: clamp(.5rem, 1.35vw, .72rem); }
+  .mode > b { font-size: clamp(.5rem, 1.35vw, .72rem); }
   .setup .seg button { padding-inline: .1875rem; font-size: clamp(.7rem, 1.8vw, .9rem); }
   .strip { font-size: .62rem; }
 }

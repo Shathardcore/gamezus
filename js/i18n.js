@@ -338,11 +338,11 @@ export function setLang(next) {
 }
 
 /** Текст по ключу. {n} и другие метки заменяются значениями, по n выбирается форма числа. */
-export function t(key, values = {}) {
-  let text = TEXT[key][ORDER.indexOf(lang)];
+export function t(key, values = {}, code = lang) {
+  let text = TEXT[key][ORDER.indexOf(code)];
   if (text.includes('|')) {
     const forms = text.split('|');
-    const rule = new Intl.PluralRules(lang).select(values.n);
+    const rule = new Intl.PluralRules(code).select(values.n);
     text = forms[rule === 'one' ? 0 : rule === 'few' ? 1 : forms.length - 1];
   }
   return text.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? '');
