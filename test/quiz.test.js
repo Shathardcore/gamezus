@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { isRivalry, MODES, Room, SOLO_MODES, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
+import { maxScore, Records } from '../worker/records.js';
 import { toDetails } from '../worker/steam.js';
 
 const describe = (id, name = `Game ${id}`, tags = [id % 7, id % 3]) => ({ id, name, cover: `https://x/${id}/header.jpg`, shots: [`https://x/${id}/1.jpg`, `https://x/${id}/2.jpg`], tags });
@@ -556,4 +558,71 @@ test('посредник: ачивки игры и сколько открыл �
   assert.deepEqual(await get('/awards?ids=620'), [[620, [['https://shared.akamai.steamstatic.com/community_assets/images/apps/620/A.jpg', [['A', 'd'], ['У', 'd'], ['A', 'd']]]]]]);
   assert.deepEqual(await get('/progress?user=76561198000000001&ids=620,7'), [[620, 2, 3]]);
   assert.equal((await get('/progress?user=gabe&ids=620')).error, 'badRequest');
+});
+
+/** Таблица рекордов поверх настоящей SQLite, запросы идут через посредника. */
+function recordsApi() {
+  const db = new DatabaseSync(':memory:');
+  const exec = (query, ...values) => {
+    if (!values.length && query.includes(';')) return db.exec(query);
+    const rows = db.prepare(query).all(...values);
+    return { toArray: () => rows };
+  };
+  const object = new Records({ storage: { sql: { exec } } });
+  const env = { ORIGINS: 'https://a.example', RECORDS: { idFromName: String, get: () => object } };
+  return async (path, body, { origin = 'https://a.example', method = 'POST', ip = '1.1.1.1' } = {}) => {
+    const response = await worker.fetch(new Request(`https://w.example/records/${path}`, { method, headers: { Origin: origin, 'CF-Connecting-IP': ip }, ...(method === 'POST' && { body: JSON.stringify(body) }) }), env);
+    return { status: response.status, ...(response.status !== 204 && await response.json()) };
+  };
+}
+const keyOf = (c) => c.repeat(32);
+
+test('таблица рекордов: место, лучший результат, удаление', async () => {
+  const ask = recordsApi();
+  const game = 'gamezus';
+  const board = 'shot:hits::5:30';
+  const save = (key, name, score, more = {}) => ask('save', { game, key, name, avatar: 3, records: [{ board, score, rounds: 5 }], ...more });
+  assert.equal((await save(keyOf('a'), 'Аня', 300)).status, 200);
+  await save(keyOf('b'), '  Бо\u202e\nрис  ', 500);
+  await save(keyOf('a'), 'Анна', 200); // хуже прежнего: имя меняется, очки нет
+  await save(keyOf('c'), 'Вера', 300, { avatar: 'https://evil.example/x.png' });
+  const top = await ask('top', { game, board, key: keyOf('a') });
+  assert.deepEqual(top.rows, [
+    { place: 1, name: 'Борис', avatar: 3, score: 500, me: false },
+    { place: 2, name: 'Анна', avatar: 3, score: 300, me: true },
+    { place: 3, name: 'Вера', avatar: null, score: 300, me: false }]);
+  assert.deepEqual([top.me.place, top.total, top.boards], [2, 3, [[board, 3]]]);
+  assert.ok(!JSON.stringify(top).includes('aaaa')); // секрет игрока наружу не выходит
+  assert.deepEqual((await ask('top', { game: 'guezus', board: 'liked:5:20' })).rows, []);
+  assert.equal((await ask('forget', { game, key: keyOf('a') })).ok, true);
+  assert.equal((await ask('top', { game, board, key: keyOf('a') })).me, null);
+});
+
+test('таблица рекордов: невозможное не принимает', async () => {
+  const ask = recordsApi();
+  assert.deepEqual([1, 4, 5, 10, 20].map(maxScore), [100, 590, 790, 1790, 3790]);
+  const count = async (game, records) => {
+    const key = keyOf('d');
+    await ask('forget', { game, key });
+    await ask('save', { game, key, name: 'Я', avatar: 0, records });
+    const board = records.find((r) => r)?.board;
+    return (await ask('top', { game, board }, {})).total ?? 0;
+  };
+  assert.equal(await count('gamezus', [{ board: 'clues:ours:hard:5:15', score: 790 }]), 1);
+  assert.equal(await count('gamezus', [{ board: 'clues:ours:hard:5:15', score: 791, rounds: 20 }]), 0);
+  assert.equal(await count('gamezus', [{ board: 'zoom:world::calm:mix', score: 591, rounds: 4 }]), 0);
+  assert.equal(await count('gamezus', [{ board: 'zoom:world::calm:mix', score: 590, rounds: 4 }]), 1);
+  assert.equal(await count('gamezus', [{ board: 'clues:hits::calm:', score: 5000 }]), 1); // старый рекорд без числа раундов
+  assert.equal(await count('gamezus', [{ board: 'hours:ours::5:15', score: 10 }]), 0);
+  assert.equal(await count('gamezus', [null, { board: 'shot:hits::endless:15', score: 1.5 }]), 0);
+  assert.equal(await count('guezus', [{ board: 'liked-hard:endless:20', score: 100, rounds: 3 }]), 1);
+  assert.equal(await count('guezus', [{ board: 'typed-hard:5:20', score: 100 }]), 0);
+  assert.equal((await ask('save', { game: 'gamezus', key: 'x', name: 'Я', records: [] })).status, 400);
+  assert.equal((await ask('top', { game: 'constructor', board: 'x' })).status, 400);
+  assert.equal((await ask('top', {}, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await ask('top', null, { method: 'OPTIONS' })).status, 204);
+  assert.equal((await ask('top', { x: 'я'.repeat(9000) })).status, 413);
+  let last;
+  for (let i = 0; i < 61; i++) last = await ask('top', { game: 'gamezus', board: 'shot:hits::5:30' }, { ip: '2.2.2.2' });
+  assert.equal(last.status, 429);
 });

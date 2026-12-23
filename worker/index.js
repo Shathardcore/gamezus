@@ -1,12 +1,15 @@
-// Посредник между игрой, Steam и IGDB: прячет ключи и разрешает браузеру читать ответы. Ничего не хранит.
+// Посредник между игрой, Steam и IGDB: прячет ключи и разрешает браузеру читать ответы. 
+// Хранит только таблицу рекордов (records.js).
 // Секреты STEAM_KEY, TWITCH_ID, TWITCH_SECRET и переменная ORIGINS (адреса игры через запятую) задаются в настройках Cloudflare.
 import { awards, progress } from './awards.js';
 import { isPage, series, world } from './igdb.js';
+export { Records } from './records.js';
 import { STEAM, itemsUrl, toDetails } from './steam.js';
 
 const MAX_IDS = 50;
 const MAX_AWARDS = 12; // по три запроса к Steam на игру, а Cloudflare разрешает 50 на обращение
 const MAX_GAMES = 5000;
+const MAX_BODY = 8192;
 
 class Refusal extends Error {
   constructor(code, status) {
@@ -66,6 +69,15 @@ async function details(ids, key) {
   return toDetails(await response.json());
 }
 
+/** Таблица рекордов: тело проверяет Records, здесь только размер. Адрес нужен ей для ограничения частоты. */
+async function records(request, url, env) {
+  if (!env.RECORDS) throw new Refusal('noRecords', 500);
+  const body = await request.text();
+  if (body.length > MAX_BODY) throw new Refusal('badRequest', 413);
+  const answer = await env.RECORDS.get(env.RECORDS.idFromName('all')).fetch(new Request(`https://records${url.pathname}`, { method: 'POST', body, headers: { 'X-Address': request.headers.get('CF-Connecting-IP') ?? '' } }));
+  return [await answer.json(), answer.status];
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -75,6 +87,17 @@ export default {
     const reply = (body, status = 200, age = 0) => new Response(JSON.stringify(body), { status, headers: { ...headers, 'Cache-Control': age ? `public, max-age=${age}` : 'no-store' } });
     if (!allowed.includes(origin)) return reply({ error: 'origin' }, 403);
     headers['Access-Control-Allow-Origin'] = origin;
+    if (url.pathname.startsWith('/records/')) {
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
+      if (request.method !== 'POST') return reply({ error: 'badRequest' }, 405);
+      try {
+        return reply(...await records(request, url, env));
+      } catch (e) {
+        if (e instanceof Refusal) return reply({ error: e.message }, e.status);
+        console.error(e.name);
+        return reply({ error: 'recordsDown' }, 503);
+      }
+    }
     if (request.method !== 'GET') return reply({ error: 'badRequest' }, 405);
     const page = Number(url.searchParams.get('page') ?? 0);
     const forWorld = url.pathname === '/world';

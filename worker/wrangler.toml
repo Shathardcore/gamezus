@@ -8,3 +8,12 @@ ORIGINS = "https://shathardcore.github.io"
 # Адреса запросов содержат профили игроков, поэтому журнал выключен.
 [observability]
 enabled = false
+
+# Онлайн-таблица рекордов. Хранилище создаётся само при выкладке и работает на бесплатном тарифе.
+[[durable_objects.bindings]]
+name = "RECORDS"
+class_name = "Records"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Records"]
