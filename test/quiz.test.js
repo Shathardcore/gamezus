@@ -601,12 +601,14 @@ test('таблица рекордов: место, лучший результа
 test('таблица рекордов: невозможное не принимает', async () => {
   const ask = recordsApi();
   assert.deepEqual([1, 4, 5, 10, 20].map(maxScore), [100, 590, 790, 1790, 3790]);
+  let visitor = 0;
   const count = async (game, records) => {
     const key = keyOf('d');
-    await ask('forget', { game, key });
-    await ask('save', { game, key, name: 'Я', avatar: 0, records });
+    const from = { ip: `3.3.3.${++visitor}` }; // у каждой проверки свой адрес, чтобы не упереться в ограничение частоты
+    await ask('forget', { game, key }, from);
+    await ask('save', { game, key, name: 'Я', avatar: 0, records }, from);
     const board = records.find((r) => r)?.board;
-    return (await ask('top', { game, board }, {})).total ?? 0;
+    return (await ask('top', { game, board }, from)).total ?? 0;
   };
   assert.equal(await count('gamezus', [{ board: 'clues:ours:hard:5:15', score: 790 }]), 1);
   assert.equal(await count('gamezus', [{ board: 'clues:ours:hard:5:15', score: 791, rounds: 20 }]), 0);
