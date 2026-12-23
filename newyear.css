@@ -1,7 +1,8 @@
 /* Новогоднее оформление, подключается из js/newyear.js. Ничего не сдвигает: всё лежит вне потока и не ловит нажатия. */
-.ny-sky, .ny-drifts { position: fixed; top: 0; left: 0; pointer-events: none; scroll-margin: var(--top) 0 0 var(--dot); /* отсюда скрипт узнаёт размеры в точках экрана */ }
-.ny-sky { z-index: -1; image-rendering: pixelated; }
-.backdrop .ny-sky { position: absolute; z-index: auto; }
-.ny-drifts { z-index: 4; width: 100vw; height: 100vh; height: 100dvh; }
-
-.backdrop { overflow: hidden; } /* холст снега округлён до целой точки и чуть больше окна */
+.ny-sky, .ny-garland, .ny-drifts { position: fixed; top: 0; left: 0; pointer-events: none; scroll-margin: var(--top) 0 0 var(--dot); /* отсюда скрипт узнаёт размеры в точках экрана */ }
+.ny-sky, .ny-garland { z-index: -1; }
+.backdrop :is(.ny-sky, .ny-garland) { position: absolute; z-index: auto; }
+.backdrop { overflow: hidden; } /* холст гирлянды округлён до целой точки и чуть шире окна */
+.ny-garland { image-rendering: pixelated; }
+.ny-sky, .ny-drifts { width: 100vw; height: 100vh; height: 100dvh; }
+.ny-drifts { z-index: 4; }

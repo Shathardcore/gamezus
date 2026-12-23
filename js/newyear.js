@@ -2,13 +2,13 @@
 // Выключается в js/config.js (NEW_YEAR), там же выключаются зима и колпаки в js/scene.js. Всё нарисовано точками того же размера, что рамки кнопок (--dot).
 import { NEW_YEAR } from './config.js';
 
-const STEP = 50; // миллисекунд между кадрами: пиксельный снег падает шажками
 const LAMPS = ['#e6c48c', '#d98b8f', '#9cc29a', '#8db4d3'];
 const WIRE = '#141826';
 const SNOW = { top: '#f7f9ff', body: '#dfe8f5', low: '#b3c6e0', edge: '#8ba5c9' };
 const PANELS = '.sheet, .invite, .scorecard, .notice';
 const LIE = 5000; // сколько миллисекунд расчищенное место остаётся чистым
 const GROW = 14000; // за сколько снег нарастает целиком
+const REST = 100; // миллисекунд между проверками гирлянды и сугробов, когда их не трогают
 const REACH = 4; // сколько точек в каждую сторону сметает указатель
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -23,34 +23,78 @@ function layer(name) {
   return node;
 }
 
-// ---------- снегопад и гирлянда: позади игры, одна точка холста на одну точку рисунка ----------
+// ---------- снегопад: позади игры ----------
+// Снежинки квадратные, как всё вокруг, но летят плавно: холст рисуется в точках экрана, каждый кадр, место дробное.
+// Шаг в целую точку рисунка здесь нельзя: рывки по 4 пикселя выглядят как лаги.
 
-function sky() {
+function snowfall() {
   const canvas = layer('ny-sky');
   const pen = canvas.getContext('2d');
   let flakes = [];
-  let width, height, dot, top;
+  let width, height, dot;
+  // Место в долях окна, скорость в точках рисунка в секунду
   const create = () => {
     const near = Math.random() < 0.3;
-    return { x: Math.random(), y: Math.random(), near, speed: near ? 9 + Math.random() * 4 : 4 + Math.random() * 3, sway: Math.random() * 7, alpha: near ? 0.75 : 0.4 };
+    return { x: Math.random(), y: Math.random(), size: near ? 2 : 1, speed: near ? 9 + Math.random() * 4 : 4 + Math.random() * 3, sway: Math.random() * 7, alpha: near ? 0.75 : 0.4 };
   };
+  const resize = () => {
+    dot = css(canvas, 'scroll-margin-left');
+    width = innerWidth;
+    height = innerHeight;
+    const sharp = Math.min(devicePixelRatio, 2);
+    canvas.width = Math.round(width * sharp);
+    canvas.height = Math.round(height * sharp);
+    pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+    const count = Math.round(Math.min(150, Math.max(35, (width * height) / dot ** 2 / 480)));
+    flakes = Array.from({ length: count }, (_, i) => flakes[i] ?? create());
+  };
+  resize();
+  addEventListener('resize', resize);
+  return (now, passed) => {
+    // На главной сцена непрозрачная, поэтому снег лежит между ней и игрой
+    const home = document.querySelector('.backdrop') ?? document.documentElement;
+    if (canvas.parentNode !== home) home.append(canvas);
+    canvas.hidden = calm.matches;
+    if (calm.matches) return;
+    pen.clearRect(0, 0, width, height);
+    pen.fillStyle = SNOW.top;
+    for (const f of flakes) {
+      f.y += (f.speed * dot * passed) / height;
+      if (f.y > 1) Object.assign(f, create(), { y: (-2 * dot) / height });
+      pen.globalAlpha = f.alpha;
+      pen.fillRect(f.x * width + Math.sin(now / 1400 + f.sway) * 2.5 * dot, f.y * height, f.size * dot, f.size * dot);
+    }
+  };
+}
+
+// ---------- гирлянда: одна точка холста на одну точку рисунка, перерисовывается, только когда лампочки мигнули ----------
+
+function garland() {
+  const canvas = layer('ny-garland');
+  const pen = canvas.getContext('2d');
+  let width, dot, top;
+  let drawn = '';
   const resize = () => {
     dot = css(canvas, 'scroll-margin-left');
     top = Math.ceil(css(canvas, 'scroll-margin-top') / dot);
     width = canvas.width = Math.ceil(innerWidth / dot);
-    height = canvas.height = Math.ceil(innerHeight / dot);
+    canvas.height = top + 14;
     canvas.style.width = `${width * dot}px`;
-    canvas.style.height = `${height * dot}px`;
-    const count = Math.round(Math.min(150, Math.max(35, (width * height) / 480)));
-    flakes = Array.from({ length: count }, (_, i) => flakes[i] ?? create());
+    canvas.style.height = `${canvas.height * dot}px`;
+    drawn = '';
   };
-  let busy = []; // где в шапке стоят надписи и кнопки: лампочки под ними не горят, чтобы не мешать читать
-  let looked = 0;
-  const garland = (now) => {
-    if (now - looked > 400) {
-      looked = now;
-      busy = [...document.querySelectorAll('.bar > *, .strip > *')].map((node) => node.getBoundingClientRect()).filter((box) => box.width).map((box) => [box.left / dot - 3, box.right / dot + 1]);
-    }
+  resize();
+  addEventListener('resize', resize);
+  return (now) => {
+    const home = document.querySelector('.backdrop') ?? document.documentElement;
+    if (canvas.parentNode !== home) home.append(canvas);
+    const beat = calm.matches ? 0 : Math.floor(now / 900);
+    // Под надписями и кнопками шапки лампочки не горят, чтобы не мешать читать
+    const busy = [...document.querySelectorAll('.bar > *, .strip > *')].map((node) => node.getBoundingClientRect()).filter((box) => box.width).map((box) => [box.left / dot - 3, box.right / dot + 1]);
+    const state = `${beat} ${innerHeight < 500} ${busy}`;
+    if (state === drawn) return;
+    drawn = state;
+    pen.clearRect(0, 0, width, canvas.height);
     if (innerHeight < 500) return; // в телефоне боком у верхнего края места нет
     const spans = Math.max(2, Math.round(width / 46));
     const span = width / spans;
@@ -59,7 +103,6 @@ function sky() {
     pen.fillStyle = WIRE;
     for (let x = 0; x < width; x++) pen.fillRect(x, line(x), 1, 1);
     const every = innerWidth < 640 ? 9 : 8;
-    const beat = calm.matches ? 0 : Math.floor(now / 900);
     for (let n = 0, x = 4; x < width - 2; n++, x += every) {
       if (busy.some(([from, to]) => x > from && x < to)) continue;
       const y = line(x);
@@ -78,26 +121,6 @@ function sky() {
       }
       pen.globalAlpha = 1;
     }
-  };
-  resize();
-  addEventListener('resize', resize);
-  return (now, passed) => {
-    // На главной сцена непрозрачная, поэтому снег лежит между ней и игрой
-    const home = document.querySelector('.backdrop') ?? document.documentElement;
-    if (canvas.parentNode !== home) home.append(canvas);
-    pen.clearRect(0, 0, width, height);
-    if (!calm.matches) {
-      pen.fillStyle = SNOW.top;
-      for (const f of flakes) {
-        f.y += (f.speed * passed) / height;
-        if (f.y > 1) Object.assign(f, create(), { y: 0 });
-        pen.globalAlpha = f.alpha;
-        const size = f.near ? 2 : 1;
-        pen.fillRect(Math.floor(f.x * width + Math.sin(now / 1400 + f.sway) * 2.5), Math.floor(f.y * height), size, size);
-      }
-      pen.globalAlpha = 1;
-    }
-    garland(now);
   };
 }
 
@@ -164,7 +187,7 @@ function drifts() {
     return [cap];
   });
 
-  const box = (x, y, w, h, color) => {
+  const paint = (x, y, w, h, color) => {
     pen.fillStyle = color;
     const left = Math.round(x * sharp);
     const from = Math.round(y * sharp);
@@ -181,13 +204,13 @@ function drifts() {
         if (!tall) return;
         const x = cap.left + i * dot;
         const y = cap.edge - over * dot;
-        box(x, y, dot, tall * dot, SNOW.body);
-        box(x, y, dot, dot, SNOW.top);
-        if (tall > 3) box(x, y + (tall - 2) * dot, dot, dot, SNOW.low);
-        if (tall > 1) box(x, y + (tall - 1) * dot, dot, dot, tall > 2 ? SNOW.edge : SNOW.low);
+        paint(x, y, dot, tall * dot, SNOW.body);
+        paint(x, y, dot, dot, SNOW.top);
+        if (tall > 3) paint(x, y + (tall - 2) * dot, dot, dot, SNOW.low);
+        if (tall > 1) paint(x, y + (tall - 1) * dot, dot, dot, tall > 2 ? SNOW.edge : SNOW.low);
       });
     }
-    for (const b of bits) box(b.x, b.y, dot, dot, SNOW.top);
+    for (const b of bits) paint(b.x, b.y, dot, dot, SNOW.top);
   };
 
   const sweep = (from, to) => {
@@ -207,7 +230,7 @@ function drifts() {
           cap.dirty = true;
           if (calm.matches) continue;
           for (let k = 0; k < fallen && bits.length < 220; k++) {
-            if (Math.random() < 0.55) bits.push({ x: cap.left + i * dot, y: cap.edge - Math.random() * 4 * dot, vx: Math.max(-150, Math.min(150, (to.x - from.x) * 5)) * Math.random() + Math.random() * 60 - 30, vy: -Math.random() * 110, age: 0, life: 0.5 + Math.random() * 0.6 });
+            if (Math.random() < 0.55) bits.push({ x: cap.left + i * dot, y: cap.edge - Math.random() * 4 * dot, vx: (Math.max(-38, Math.min(38, ((to.x - from.x) * 5) / dot)) * Math.random() + Math.random() * 15 - 7.5) * dot, vy: -Math.random() * 27 * dot, age: 0, life: 0.5 + Math.random() * 0.6 });
           }
         }
       }
@@ -227,28 +250,35 @@ function drifts() {
 
   resize();
   addEventListener('resize', resize);
-  return (now, passed) => {
+  const tick = (now, passed) => {
     const shown = present();
     let changed = bits.length > 0;
     for (const cap of shown) {
       if (cap.dirty) changed = true;
       cap.dirty = false;
       if (!cap.at || now - cap.at < LIE) continue;
-      cap.gone.forEach((gone, i) => (cap.gone[i] = calm.matches ? 0 : Math.max(0, gone - ((passed * 1000) / GROW) * (0.7 + hash(i) * 0.6))));
+      cap.gone.forEach((gone, i) => {
+        if (!gone) return;
+        const height = (part) => Math.round(cap.cols[i].over * (1 - part)) + Math.round(cap.cols[i].under * (1 - part));
+        cap.gone[i] = calm.matches ? 0 : Math.max(0, gone - ((passed * 1000) / GROW) * (0.7 + hash(i) * 0.6));
+        if (height(gone) !== height(cap.gone[i])) changed = true; // перерисовываем, только когда прибавилась целая точка
+      });
       if (!cap.gone.some(Boolean)) cap.at = 0;
-      changed = true;
     }
     bits = bits.filter((b) => (b.age += passed) < b.life);
+    const fly = Math.min(0.05, passed);
+    const pull = 155 * dot; // в точках рисунка, чтобы при любом масштабе страницы падало одинаково
     for (const b of bits) {
-      b.vy += 620 * passed;
-      b.x += b.vx * passed;
-      b.y += b.vy * passed;
+      b.vy += pull * fly;
+      b.x += b.vx * fly;
+      b.y += b.vy * fly;
     }
     const places = shown.map((cap) => [cap.left, cap.edge, cap.cols.length]).join();
-    if (!changed && places === seen) return; // ничего не сдвинулось, холст остаётся прежним
+    if (changed || places !== seen) draw(shown); // иначе холст остаётся прежним
     seen = places;
-    draw(shown);
   };
+  tick.stirred = () => bits.length > 0 || [...caps.values()].some((cap) => cap.dirty);
+  return tick;
 }
 
 if (NEW_YEAR) {
@@ -256,14 +286,24 @@ if (NEW_YEAR) {
   style.rel = 'stylesheet';
   style.href = new URL(`../newyear.css${new URL(import.meta.url).search}`, import.meta.url); // та же ?v=, что у модуля
   style.onload = () => {
-    const parts = [sky(), drifts()];
+    const snow = snowfall();
+    const lamps = garland();
+    const caps = drifts();
     let last = performance.now();
+    let checked = 0;
+    let changed = true;
+    new MutationObserver(() => (changed = true)).observe(document.getElementById('app'), { childList: true, subtree: true });
+    addEventListener('resize', () => (changed = true));
     const frame = (now) => {
       requestAnimationFrame(frame);
-      if (now - last < STEP - 4) return;
-      const passed = Math.min(0.1, (now - last) / 1000); // после свёрнутой вкладки снег не прыгает
+      snow(now, Math.min(0.1, (now - last) / 1000)); // после свёрнутой вкладки снег не прыгает
       last = now;
-      for (const part of parts) part(now, passed);
+      if (!changed && !caps.stirred() && now - checked < REST) return;
+      const passed = Math.min(0.2, (now - checked) / 1000);
+      checked = now;
+      changed = false;
+      lamps(now);
+      caps(now, passed);
     };
     requestAnimationFrame(frame);
   };
