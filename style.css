@@ -98,7 +98,7 @@ input::placeholder { color: #9298b3; }
 .account .seg { background: var(--night); }
 .account .seg button { flex: 1 1 auto; padding-inline: 8px; }
 .account button + button { border-left: var(--dot) solid var(--deep); }
-.account .seg:not(:has(button:not([hidden]))) { display: none; }
+.account:not(:has(button:not([hidden]))) { display: none; }
 
 dialog { width: min(440px, 100vw - 40px); padding: 22px; border: 0; background: var(--panel); color: var(--text); }
 dialog[open] { display: grid; gap: 16px; }

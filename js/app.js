@@ -296,7 +296,7 @@ addEventListener('appinstalled', () => {
 });
 
 function installHint() {
-  return el('button', { type: 'button', 'data-install': '', 'aria-label': t('install'), hidden: installed || (!installEvent && !navigator.install && !isApple), onclick: async (e) => {
+  return el('button', { type: 'button', 'data-install': '', hidden: installed || (!installEvent && !navigator.install && !isApple), onclick: async (e) => {
     if (navigator.install) {
       // Событие приходит не всегда, а этот вызов откроет окно установки или уже установленную игру.
       try {
@@ -317,7 +317,7 @@ function installHint() {
     await installEvent.userChoice;
     installEvent = null; // одно событие работает один раз
     button.replaceWith(installHint());
-  } }, t('app'));
+  } }, t('install'));
 }
 
 const legal = () => el('p.legal', t('privacy'), ' ', t('legal'));
@@ -450,9 +450,9 @@ function home() {
     el('div.account', library && el('p', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
       el('div.seg',
         library && el('button', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
-        library && el('button', { type: 'button', onclick: forget }, t('logout')),
-        !library && connected() && el('button', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')),
-        installHint())));
+        library && el('button', { type: 'button', onclick: forget }, t('leaveSteam')),
+        !library && connected() && el('button', { type: 'button', onclick: () => loginScreen() }, t('connectSteam')))),
+    el('div.account', el('div.seg', installHint())));
 }
 
 // ---------- комната ----------
