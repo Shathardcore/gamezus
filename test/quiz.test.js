@@ -617,6 +617,8 @@ test('таблица рекордов: невозможное не приним�
   assert.equal(await count('gamezus', [null, { board: 'shot:hits::endless:15', score: 1.5 }]), 0);
   assert.equal(await count('guezus', [{ board: 'liked-hard:endless:20', score: 100, rounds: 3 }]), 1);
   assert.equal(await count('guezus', [{ board: 'typed-hard:5:20', score: 100 }]), 0);
+  assert.equal(await count('guezus', [{ board: 'artists-hard:10:30', score: 1790 }]), 1);
+  assert.equal(await count('guezus', [{ board: 'artists:10:30', score: 1791 }]), 0);
   assert.equal((await ask('save', { game: 'gamezus', key: 'x', name: 'Я', records: [] })).status, 400);
   assert.equal((await ask('top', { game: 'constructor', board: 'x' })).status, 400);
   assert.equal((await ask('top', {}, { origin: 'https://evil.example' })).status, 403);
