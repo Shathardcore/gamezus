@@ -36,7 +36,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 /* Все размеры в rem: на большом экране вёрстка растёт целиком, а не остаётся островком посередине. */
-html { background: var(--night); -webkit-text-size-adjust: 100%; font-size: max(16px, min(100vw / 90, 100vh / 59)); }
+html { background: var(--night); -webkit-text-size-adjust: 100%; font-size: max(16px, min(100vw / 90, 100vh / 52)); }
 body { margin: 0; min-height: 100dvh; color: var(--text); font: 400 1.0625rem/1.45 Onest, system-ui, sans-serif; overflow-x: hidden; }
 h1, h2, .big { font-family: var(--head); font-weight: 400; line-height: 1.4; margin: 0; text-wrap: balance; }
 h1 { font-size: clamp(1.25rem, 3.2vw, 2.1rem); overflow-wrap: anywhere; }
@@ -444,7 +444,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .clue i, .frame .clue img { height: 3rem; }
   .frame .clue img { width: 3rem; }
 }
-@media (max-height: 940px) and (min-width: 641px) and (orientation: landscape) {
+@media (min-width: 641px) and (orientation: landscape) {
   .lobby .setup { gap: .75rem; }
   .page.on-lobby { gap: 1rem; }
   .invite { padding-block: .5rem; }
