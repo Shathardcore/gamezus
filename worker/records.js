@@ -7,7 +7,7 @@ export const GAMES = {
     avatar: (raw) => isSprite(raw) || (typeof raw === 'string' && raw.length < 200 && /^https:\/\/avatars\.([\w-]+\.)?steamstatic\.com\/[\w./-]+$/.test(raw)),
   },
   guezus: {
-    board: /^((liked|similar|notes|artists|backwards|cover)(-hard|-typed)?|typed|popular):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/,
+    board: /^((liked|similar|notes|artists|backwards|cover)(-hard|-typed)?|typed|popular|voice):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/,
     avatar: (raw) => isSprite(raw),
     photo: (raw) => typeof raw === 'string' && /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,80}$/.test(raw),
   },
