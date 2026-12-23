@@ -6,7 +6,7 @@ import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
-import { Profiles } from '../worker/profiles.js';
+import { plainNick, Profiles } from '../worker/profiles.js';
 import { maxScore, Records } from '../worker/records.js';
 import { toDetails } from '../worker/steam.js';
 
@@ -562,8 +562,7 @@ test('посредник: ачивки игры и сколько открыл �
 });
 
 /** Рекорды или профили поверх настоящей SQLite, запросы идут через посредника. */
-function recordsApi(Store = Records, name = 'records') {
-  const db = new DatabaseSync(':memory:');
+function recordsApi(Store = Records, name = 'records', db = new DatabaseSync(':memory:')) {
   const exec = (query, ...values) => {
     if (/^(CREATE|ALTER)/.test(query)) return db.exec(query);
     const rows = db.prepare(query).all(...values);
@@ -716,4 +715,46 @@ test('профили гостей: пределы и срок хранения',
   t.mock.timers.tick(200 * day);
   assert.equal((await ask('load', { code: codeOf(2) })).status, 200);
   assert.equal((await ask('load', { code: codeOf(3) })).status, 404);
+});
+
+test('профили гостей: ники не повторяются', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 12) });
+  assert.equal(plainNick('  Ёж \n Ё\u200Bж '), 'еж еж');
+  assert.equal(plainNick('ＡＢＣ'), 'abc');
+  assert.deepEqual([plainNick('  '), plainNick(5)], [null, null]);
+  const ask = recordsApi(Profiles, 'profiles');
+  const [a, b, c] = ['AAAAAAAAAA', 'BBBBBBBBBB', 'CCCCCCCCCC'];
+  const save = async (code, name) => (await ask('save', { code, data: { name, songs: [name] } })).status;
+  const isFree = async (name, code) => (await ask('name', { name, code })).free;
+  assert.equal(await isFree('Ёжик'), true);
+  assert.equal(await save(a, 'Ёжик'), 200);
+  assert.deepEqual([await isFree(' ежик '), await isFree('ЕЖИК', b), await isFree('ежик', a), await isFree('Ежи')], [false, false, true, true]);
+  assert.deepEqual(await ask('save', { code: b, data: { name: 'ежик' } }), { status: 409, error: 'nameTaken' });
+  assert.equal((await ask('load', { code: b })).status, 404); // ничего не сохранилось
+  assert.equal(await save(b, 'Кот'), 200);
+  assert.equal(await save(b, 'ЁЖИК'), 409);
+  assert.deepEqual((await ask('load', { code: b })).data, { name: 'Кот', songs: ['Кот'] }); // прежнее на месте
+  assert.equal(await save(a, 'Лис'), 200); // прежний ник свободен
+  assert.equal(await save(b, 'ежик'), 200);
+  await ask('forget', { code: b });
+  assert.equal(await isFree('Ежик'), true);
+  assert.deepEqual([await save(b, ''), await save(c, '')], [200, 200]);
+  t.mock.timers.tick(401 * 86_400_000);
+  assert.equal(await isFree('Лис'), true); // срок вышел
+  for (const bad of [{}, { name: 5 }, { name: 'x', code: 'bad' }]) assert.equal((await ask('name', bad)).status, 400);
+  let last;
+  for (let i = 0; i < 61; i++) last = await ask('name', { name: 'x' }, { ip: '4.4.4.4' });
+  assert.equal(last.status, 429);
+  assert.equal((await ask('load', { code: a }, { ip: '4.4.4.4' })).status, 404); // у остальных путей свой счёт
+});
+
+test('профили гостей: прежней базе добавляются ники', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, used INTEGER NOT NULL)');
+  const add = db.prepare('INSERT INTO profiles VALUES (?, ?, 1, ?, ?)');
+  const now = Date.now();
+  ['Ёж', 'еж', 'Кот', '', undefined].forEach((name, i) => add.run(`id${i}`, JSON.stringify({ name }), now - i, now));
+  const ask = recordsApi(Profiles, 'profiles', db);
+  assert.deepEqual(db.prepare('SELECT nick FROM profiles ORDER BY rowid').all().map((r) => r.nick), ['еж', null, 'кот', null, null]);
+  assert.equal((await ask('name', { name: 'КОТ' })).free, false);
 });
