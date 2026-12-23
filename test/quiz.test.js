@@ -866,6 +866,7 @@ test('«Захват» командами: раздача, смена коман
   b.leave();
   a.send({ type: 'start' });
   assert.equal((await a.until((m) => m.notice)).notice.key, 'needPlayers');
+});
 
 test('рекорды: в зачёт 10 раундов по 30 секунд, «На вылет» и «Без таймера» общие', () => {
   assert.deepEqual(['shot:ours::10:30', 'zoom:hits:hard:10:30', 'shot:hits::5:30', 'shot:hits::10:15', 'clues:world::endless:30', 'zoom:hits::endless:45', 'shot:hits::calm:mix', 'clues:ours::calm:'].map(tableOf),

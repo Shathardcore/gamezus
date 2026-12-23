@@ -66,6 +66,16 @@ function measure(keys) {
       });
     }
   }
+  // Изгибы иногда отрывают от страны крошку: её получает сосед, а у берега вода.
+  const own = new Uint8Array(mask.length);
+  spots.forEach(([x, y], i) => {
+    const queue = [y * width + x];
+    own[queue[0]] = 1;
+    for (const p of queue) for (const n of [p - 1, p + 1, p - width, p + width]) if (mask[n] === i && !own[n]) own[n] = queue.push(n) && 1;
+  });
+  mask.forEach((i, p) => {
+    if (i >= 0 && !own[p]) mask[p] = mask[p - 1];
+  });
   const at = (x, y) => (x < 0 || y < 0 || x >= width || y >= height ? -1 : mask[y * width + x]);
   return { width, height, spots, at, index: new Map(keys.map((key, i) => [key, i])) };
 }
@@ -334,20 +344,24 @@ export function createField({ el, avatar }) {
     }
   }
 
-  /** Дорожка нападения: точки от своей клетки к чужой и остриё. */
-  function path(dot, { from, to, faint }) {
+  /** Стрелка нападения из своей клетки в чужую. */
+  function arrow(pen, { from, to, faint }) {
     const [[x, y], [u, v]] = [spotOf(from), spotOf(to)];
     const long = Math.hypot(u - x, v - y);
     const [dx, dy] = [(u - x) / long, (v - y) / long];
-    const color = faint ? '#8a8fae' : '#fff3cf';
-    const dots = [];
-    for (let d = 13; d < long - 9; d += 5) dots.push([x + dx * d, y + dy * d]);
-    const [tx, ty] = [x + dx * (long - 6), y + dy * (long - 6)];
-    dots.push([tx, ty]);
-    for (const s of [-1, 1]) for (const back of [3, 6]) dots.push([tx - dx * back - dy * back * s * 0.8, ty - dy * back + dx * back * s * 0.8]);
-    const spots = dots.map((p) => p.map((n) => Math.round(n) - 1));
-    for (const [a, b] of spots) dot(INK, a - 1, b - 1, 5, 5);
-    for (const [a, b] of spots) dot(color, a, b, 3, 3);
+    const [neck, tip] = [long - 14, long - 5];
+    /** Внутри ли точка стрелки, расширенной на grow. */
+    const within = (px, py, grow) => {
+      const along = (px - x) * dx + (py - y) * dy;
+      const aside = Math.abs((py - y) * dx - (px - x) * dy);
+      return (along >= 10 && along <= neck && aside <= 1.6 + grow) || (along >= neck - grow && along <= tip + grow && aside <= (tip - along) * 0.8 + grow * 1.5);
+    };
+    for (const [color, grow] of [[INK, 1.3], [faint ? '#b9bdd4' : '#fff3cf', 0]]) {
+      pen.fillStyle = color;
+      for (let py = Math.floor(Math.min(y, v)) - 9; py <= Math.max(y, v) + 9; py++) {
+        for (let px = Math.floor(Math.min(x, u)) - 9; px <= Math.max(x, u) + 9; px++) if (within(px, py, grow)) pen.fillRect(px, py, 1, 1);
+      }
+    }
   }
 
   function paintMarks() {
@@ -366,7 +380,7 @@ export function createField({ el, avatar }) {
       outline(pen, [key], INK, 3);
       outline(pen, [key], '#fff3cf', 2);
     }
-    for (const r of raids) path(boxOn(pen), r);
+    for (const r of raids) arrow(pen, r);
   }
 
   const parts = new Map(); // узлы поверх поля: имя → {node, sign}
@@ -408,7 +422,7 @@ export function createField({ el, avatar }) {
     layer('raid', raids.filter((r) => who(r.by) && r.from).map((r) => {
       const n = (seen[r.from] = (seen[r.from] ?? 0) + 1) - 1;
       const [[x, y], [u, v]] = [spotOf(r.from), spotOf(r.to)];
-      const at = 0.34 + n * 0.06;
+      const at = 0.24 + n * 0.08;
       return [`${r.by}:${r.to}`, `${face(r.by)}:${r.faint}:${r.held}`, () => put(el(`span.chip.raid${r.faint ? '.faint' : ''}`, avatar(who(r.by)), r.held && icon('shield')), x + (u - x) * at, y + (v - y) * at)];
     }));
     view.raids = raids.filter((r) => r.from);
@@ -453,7 +467,7 @@ export function createField({ el, avatar }) {
       later(begin, () => {
         raids.forEach((r, j) => (r.faint = j !== i));
         view.spot = x.to;
-        scores.push([`${x.by}:${x.to}`, x.score.join(), () => badge(x.to, x.castle ? -2 : 0, 'span.clash', el(x.won ? 'b.best' : 'b', String(x.score[0])), icon('swords'), el(x.won ? 'b' : 'b.best', String(x.score[1])))]);
+        scores.push([`${x.by}:${x.to}`, x.score.join(), () => badge(x.to, x.castle ? -21 : 18, 'span.clash', el(x.won ? 'b.best' : 'b', String(x.score[0])), icon('swords'), el(x.won ? 'b' : 'b.best', String(x.score[1])))]);
         layer('score', scores.slice(-1));
         refresh();
       });

@@ -76,6 +76,7 @@ export function logoSvg(text = 'GAMEZUS') {
 // ---------- значки режимов ----------
 
 const ICONS = {
+  conquest: ['.k...kkk...k', 'krk..krk..kr', 'kkk.kkrkk.kk', 'kwkkkwwwkkkw', 'kwwwkwkwkwww', 'kwwwwwwwwwww', 'kwwwwkkkwwww', 'kwwwwkmkwwww', 'kkkkkkmkkkkk', 'dgggggmggggd', '.dggggmgggd.', '..dddddddd..'],
   shot: ['kkkkkkkkkkkk', 'kssssssssssk', 'kssssssyyssk', 'kssssssyyssk', 'kssmssssssss', 'ksmmmssmsssk', 'kmmmmmmmmssk', 'kggmmmmmmmgk', 'kggggggggggk', 'kddggggdddgk', 'kkkkkkkkkkkk'].map((r) => r.slice(0, 11) + 'k'),
   zoom: ['...yyyy.....', '..ykkkky....', '.yksssgky...', '.ykssggky...', '.yksgggky...', '.ykggggky...', '..ykkkky....', '...yyyyrr...', '.......rrr..', '........rrr.', '.........rr.'],
   pixels: ['ssssrrrryyyy', 'ssssrrrryyyy', 'ssssrrrryyyy', 'ssssrrrryyyy', 'ggggmmmmssss', 'ggggmmmmssss', 'ggmmyyssrrgg', 'ggmmyyssrrgg', 'rrssggyymmss', 'rrssggyymmss', 'ygsmrygsmryg', 'smrygsmrygsm'],
@@ -84,7 +85,7 @@ const ICONS = {
   hours: ['.yyyyyyyyyy.', '..kkkkkkkk..', '..kssssssk..', '..krrrrrrk..', '...krrrrk...', '....krrk....', '....kssk....', '...ksrssk...', '..kssrsssk..', '..krrrrrrk..', '..kkkkkkkk..', '.yyyyyyyyyy.'],
 };
 const HEART = ['.kk.kk.', 'krrkrrk', 'kwrrrrk', 'krrrrrk', '.krrrk.', '..krk..', '...k...'];
-const INKS = { k: '#22283a', s: '#8db4d3', y: '#e6c48c', m: '#7a659f', g: '#9cc29a', d: '#5d875f', r: '#d98b8f' };
+const INKS = { k: '#22283a', s: '#8db4d3', y: '#e6c48c', m: '#7a659f', g: '#9cc29a', d: '#5d875f', r: '#d98b8f', w: '#ebe5d6' };
 
 export const modeIcon = (mode) => pixelSvg(ICONS[mode], INKS);
 
