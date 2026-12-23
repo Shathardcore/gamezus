@@ -135,6 +135,7 @@ export function createScene(onSecret) {
     }
     crowd.forEach((index, i) => {
       const x = center + [-40, -24, 12, 28][i];
+      if (x + 12 > w) return; // на узком экране крайний не помещается
       const hop = tick % 9 === i * 2 ? 1 : 0;
       stamp(pen, sprite(index), x, floor - 8 - hop + (i % 3 ? 1 : 3));
     });
@@ -151,7 +152,8 @@ export function createScene(onSecret) {
     canvas.width = w;
     canvas.height = h;
     // На широком экране слева лежит панель входа, поэтому компания сидит в свободной части.
-    center = Math.round((wide ? (cw + 460) / 2 : cw / 2) / dot);
+    const panel = 28.75 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    center = Math.round((wide ? (cw + panel) / 2 : cw / 2) / dot);
     still = backdrop(w, h);
     draw();
   }).observe(canvas);
