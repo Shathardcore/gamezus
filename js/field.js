@@ -335,7 +335,7 @@ export function createField({ el, avatar }) {
   }
 
   /** Дорожка нападения: точки от своей клетки к чужой и остриё. */
-  function path(box2, { from, to, by }, faint) {
+  function path(dot, { from, to, faint }) {
     const [[x, y], [u, v]] = [spotOf(from), spotOf(to)];
     const long = Math.hypot(u - x, v - y);
     const [dx, dy] = [(u - x) / long, (v - y) / long];
@@ -346,9 +346,8 @@ export function createField({ el, avatar }) {
     dots.push([tx, ty]);
     for (const s of [-1, 1]) for (const back of [3, 6]) dots.push([tx - dx * back - dy * back * s * 0.8, ty - dy * back + dx * back * s * 0.8]);
     const spots = dots.map((p) => p.map((n) => Math.round(n) - 1));
-    for (const [a, b] of spots) box2(INK, a - 1, b - 1, 5, 5);
-    for (const [a, b] of spots) box2(color, a, b, 3, 3);
-    return by;
+    for (const [a, b] of spots) dot(INK, a - 1, b - 1, 5, 5);
+    for (const [a, b] of spots) dot(color, a, b, 3, 3);
   }
 
   function paintMarks() {
@@ -367,8 +366,7 @@ export function createField({ el, avatar }) {
       outline(pen, [key], INK, 3);
       outline(pen, [key], '#fff3cf', 2);
     }
-    const seen = boxOn(pen);
-    for (const r of raids) if (!r.gone) path(seen, r, r.faint);
+    for (const r of raids) path(boxOn(pen), r);
   }
 
   const parts = new Map(); // узлы поверх поля: имя → {node, sign}
@@ -515,8 +513,7 @@ export function createField({ el, avatar }) {
       timers.forEach(clearTimeout);
       timers = [];
       battle = now;
-      const { hover: over2 } = view;
-      view = { can, chosen, slices: field.slices, hover: can.includes(over2) ? over2 : undefined };
+      view = { can, chosen, slices: field.slices, hover: can.includes(view.hover) ? view.hover : undefined };
       for (const name of ['score', 'gain', 'cut', 'claim']) if (now !== null) layer(name, []);
       showTiles(label);
       if (now !== null && shown.size) {
