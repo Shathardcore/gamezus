@@ -3,7 +3,7 @@ import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo, VERSION } from './net.js';
-import { forgetMe, saveRecords, topOf } from './records.js';
+import { createRecords, RULE, tableOf, TABLES } from './records.js';
 import { createScene } from './scene.js';
 import { SPRITE_COUNT, heartOutline, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
@@ -263,7 +263,7 @@ function goHome() {
   }
   const box = el('dialog', { 'aria-labelledby': 'quit', onclose: () => box.remove() },
     el('p.big', { id: 'quit' }, t('quit')),
-    el('p', t(crowd ? 'quitHost' : state.solo ? (isEndless() ? 'quitEndless' : 'quitSolo') : 'quitGuest', { code: state.code })),
+    el('p', t(crowd ? 'quitHost' : state.solo ? (isEndless() && tableNow() ? 'quitEndless' : 'quitSolo') : 'quitGuest', { code: state.code })),
     el('div.row',
       el('button.btn', { type: 'button', onclick: () => box.close() }, t('stay')),
       el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome'))));
@@ -443,9 +443,12 @@ function home() {
   const seat = fresh(store.get('seat'));
   const back = seat && el('button.btn', { type: 'button', 'data-back': '', onclick: () => comeBack(seat) }, t('backToRoom', { code: seat.code }));
   const forget = () => {
+    if (store.get('name') === steamName()) store.set('name', null);
     library = null;
     store.set('library', null);
     store.set('guest', null);
+    store.set('steamCard', null);
+    syncRecords().catch((e) => console.warn('records', e)); // имя и аватарка из Steam уходят и из таблицы
     loginScreen();
   };
   cover(
@@ -532,7 +535,7 @@ function lobby(fresh) {
     app.replaceChildren(
       bar(),
       state.solo
-        ? el('section.invite', el('p.big', t('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: () => openTop(currentTop()) }, t('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
+        ? el('section.invite', el('p.big', t('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
         : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
@@ -595,10 +598,14 @@ function lobby(fresh) {
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
   if (state.solo) {
-    $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
-      const best = record(mode);
-      return el('li', el('span.who', t(modeText(mode))), el(best ? 'b' : 'span', best ? String(best) : t('notYet')));
-    }));
+    const table = tableNow();
+    const isShared = Boolean(table) && online.joined() && connected();
+    if (isShared) online.seen();
+    $('[data-wait]').hidden = false;
+    $('[data-wait]').textContent = t(table ? (!isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop') : isEndless() ? 'needSeconds' : 'needRounds', RULE);
+    $('[data-wait]').classList.toggle('counted', Boolean(table));
+    const own = TABLES.filter(bestIn);
+    $('[data-people]').replaceChildren(...own.map((id) => el('li', el('span.who', t(id)), el('b', String(bestIn(id))))), own.length ? '' : el('li', el('span.who', t('notYet'))));
     return;
   }
   const seats = MAX_PLAYERS - state.players.length;
@@ -609,162 +616,145 @@ function lobby(fresh) {
 
 // Рекорды одиночной игры (records2: с вводом названий) свои для каждого набора настроек.
 const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', ...(isCalm() ? ['calm', mode === 'clues' ? '' : state.settings.art] : [isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds])].join(':');
-const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
+/** Таблица, в которую пойдёт партия с нынешними настройками, или null. */
+const tableNow = () => tableOf(recordKey(state.settings.mode));
+const bestIn = (table) => Math.max(0, ...Object.entries(store.get('records2') ?? {}).filter(([board]) => tableOf(board) === table).map(([, score]) => score));
+const bestNow = () => (tableNow() ? bestIn(tableNow()) : 0);
+/** Запоминает счёт, если партия идёт в зачёт и он лучше прежнего с теми же настройками. */
 function saveRecord() {
-  const { mode } = state.settings;
+  if (!tableNow()) return;
+  const board = recordKey(state.settings.mode);
   const [{ score, stats }] = state.players;
-  if (score <= record(mode)) return Promise.resolve();
-  const board = recordKey(mode);
+  store.set('lastTable', tableNow()); // с неё откроется таблица на главной
+  if (score <= (store.get('records2')?.[board] ?? 0)) return;
   store.set('records2', { ...store.get('records2'), [board]: score });
   store.set('recordRounds', { ...store.get('recordRounds'), [board]: stats.total });
-  return publish(board);
 }
-/** Бесконечную игру можно бросить в любой момент: набранное идёт в рекорд. */
+/** Игру до трёх потерь можно бросить в любой момент: набранное идёт в рекорд. */
 function keepEndless() {
-  if (state?.solo && isEndless() && ['loading', 'play', 'reveal'].includes(state.phase)) saveRecord().catch((e) => console.warn('records', e));
+  if (!state?.solo || !isEndless() || !['loading', 'play', 'reveal'].includes(state.phase)) return;
+  saveRecord();
+  syncRecords().catch((e) => console.warn('records', e));
 }
 
 // ---------- онлайн-таблица рекордов ----------
 
-const isPublic = () => store.get('public') === true; // имя видно всем, поэтому в таблицу только с согласия
-
-/** Секрет этого браузера: по нему посредник узнаёт свою строку игрока. */
-function recordsKey() {
-  if (!store.get('recordsKey')) store.set('recordsKey', randomKey());
-  return store.get('recordsKey');
+const online = createRecords(store, randomKey);
+const steamName = () => library?.name.slice(0, 20);
+const showsSteam = () => Boolean(library && store.get('steamCard') !== false); // видны, пока игрок сам не скроет
+/** Так игрока видят в таблице. Кто скрыл Steam и своего имени не вписал, тот «Игрок» с номером. */
+function myCard() {
+  const name = store.get('name');
+  if (showsSteam()) return { name: name || steamName(), avatar: library.avatar };
+  if (!store.get('playerNo')) store.set('playerNo', 1000 + Math.floor(Math.random() * 9000));
+  return { name: name && name !== steamName() ? name : `${t('player')} ${store.get('playerNo')}`, avatar: mySprite() };
 }
+const syncRecords = () => (connected() ? online.sync(myCard()) : Promise.resolve());
 
-/** Шлём все рекорды с устройства, нужный первым: что не дошло из-за связи, дойдёт в следующий раз. */
-async function publish(first) {
-  if (!isPublic() || !connected()) return;
-  const me = { name: store.get('name'), avatar: library?.avatar ?? mySprite() };
-  const rounds = store.get('recordRounds') ?? {};
-  const records = Object.entries(store.get('records2') ?? {}).filter(([, score]) => score > 0).map(([board, score]) => ({ board, score, rounds: rounds[board] }));
-  records.sort((a, b) => (b.board === first) - (a.board === first));
-  await saveRecords(recordsKey(), me, records);
+/** Настройки, которые в одной таблице бывают разными: «Зум, хард, Хиты Steam». */
+function boardDetails(board, table) {
+  const [mode, source, hard] = board.split(':');
+  return [!isMode(table) && t(table === 'calm' && mode === 'shot' ? 'tiles' : mode), hard && t('hard').toLowerCase(), source === 'ours' ? t('ownGames') : t(source)].filter(Boolean).join(', ');
 }
+const isMode = (table) => SOLO_MODES.includes(table);
 
-// Набор настроек в таблице не делит игроков: список один на режим и способ игры, а настройки подписаны под именем.
-function boardsOf(mode, way) {
-  const lengths = way === 'calm' ? (mode === 'clues' ? [''] : ARTS).map((art) => `calm:${art}`)
-    : (way === 'endless' ? ['endless'] : ROUNDS).flatMap((n) => SECONDS.map((s) => `${n}:${s}`));
-  return SOURCES.flatMap((source) => ['', 'hard'].flatMap((hard) => lengths.map((length) => `${mode}:${source}:${hard}:${length}`)));
-}
-const placeOf = (board) => {
-  const [mode, , , length] = board.split(':');
-  return { mode, way: ['calm', 'endless'].includes(length) ? length : 'rounds' };
-};
-
-/** Настройки словами: «10 раундов, 30 с, хард, Хиты Steam». */
-function boardDetails(board) {
-  const [, source, hard, length, extra] = board.split(':');
-  return [Number(length) && t('nRounds', { n: Number(length) }), extra && (length === 'calm' ? t(extra) : t('seconds', { n: extra })), hard && t('hard').toLowerCase(), source === 'ours' ? t('ownGames') : t(source)].filter(Boolean).join(', ');
-}
-
-/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. Без wanted откроется там, где есть записи. */
-function openTop(wanted) {
-  let { mode, way } = wanted ?? { mode: SOLO_MODES[0], way: PACES[0] };
+/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. Пустых вкладок нет. */
+function openTop() {
+  let table = (state?.solo && tableNow()) || (TABLES.includes(store.get('lastTable')) ? store.get('lastTable') : TABLES[0]);
+  let looking = true; // пока игрок сам не выбрал, пустую таблицу меняем на самую заполненную
+  let asked = 0;
+  const tabs = el('div.seg', { role: 'group' });
+  const rule = el('p.rule');
   const list = el('ol.tops');
   const mine = el('ol.tops.own', { hidden: true });
   const note = el('p.topnote', { role: 'status' });
   const about = el('p', { role: 'status' });
-  const action = el('button.btn.slim', { type: 'button', onclick: toggle });
-  const choice = (values, text, pick) => el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-value': v, onclick: () => {
-    pick(v);
+  const steam = el('button.btn.quiet.slim', { type: 'button', onclick: () => {
+    store.set('steamCard', !showsSteam());
+    showFoot();
     load();
-  } }, text(v))));
-  const modes = choice(SOLO_MODES, (id) => t(id), (id) => {
-    mode = id;
-    const some = filled?.filter((p) => p.mode === id) ?? [];
-    if (some.length && !some.some((p) => p.way === way)) ({ way } = some[0]); // пустой список рядом с заполненным не показываем
-  });
-  const ways = choice(PACES, t, (id) => (way = id));
+  } });
+  const action = el('button.btn.slim', { type: 'button', onclick: () => {
+    const change = online.joined() ? online.leave() : online.join(myCard());
+    showFoot();
+    load(change);
+  } });
   const row = (r) => el(r.me ? 'li.me' : 'li', el('span.place', String(r.place)), avatar({ ...r, color: r.place % 8 }),
-    el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [r.me && t('you'), boardDetails(r.board)].filter(Boolean).join(', '))), el('b', String(r.score)));
+    el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [r.me && t('you'), boardDetails(r.board, table)].filter(Boolean).join(', '))), el('b', String(r.score)));
   const say = (text) => {
     note.textContent = text;
     note.hidden = !text;
   };
-  const mark = (filled) => {
-    for (const [group, chosen, has] of [[modes, mode, (p, v) => p.mode === v], [ways, way, (p, v) => p.way === v && p.mode === mode]]) {
-      for (const b of group.children) {
-        b.setAttribute('aria-pressed', String(b.dataset.value === chosen));
-        if (filled) b.classList.toggle('bare', !filled.some((p) => has(p, b.dataset.value)));
-      }
-    }
-  };
 
-  let asked = 0;
-  let filled = null;
-  async function load(canMove = false) {
+  function drawTabs(filled) {
+    tabs.replaceChildren(...TABLES.filter((id) => id === table || filled.has(id)).map((id) => el('button', { type: 'button', 'data-value': id, 'aria-pressed': String(id === table), onclick: () => {
+      looking = false;
+      table = id;
+      drawTabs(filled);
+      tabs.querySelector('[aria-pressed=true]').focus();
+      load();
+    } }, t(id))));
+    rule.textContent = t(isMode(table) ? 'rule' : `${table}Rule`, RULE);
+  }
+
+  /** before: что закончить до запроса. Без него сначала уходят свои новые рекорды. */
+  async function load(before) {
     const turn = ++asked;
-    mark(filled);
     try {
-      const { rows, me, boards } = await topOf(boardsOf(mode, way), isPublic() ? recordsKey() : undefined);
+      await (before ?? syncRecords().catch((e) => console.warn('records', e)));
+      const { rows, me, boards } = await online.top(table);
       if (turn !== asked) return; // уже выбрали другое
-      filled = boards.map(([board, n]) => ({ ...placeOf(board), n }));
-      if (canMove && !rows.length && filled.length) {
-        const size = (p) => filled.reduce((sum, q) => sum + (q.mode === p.mode && q.way === p.way ? q.n : 0), 0);
-        ({ mode, way } = filled.reduce((a, b) => (size(b) > size(a) ? b : a)));
-        await load();
+      const filled = new Map();
+      for (const [board, n] of boards) if (tableOf(board)) filled.set(tableOf(board), (filled.get(tableOf(board)) ?? 0) + n);
+      if (looking && !rows.length && filled.size) {
+        looking = false;
+        [table] = [...filled].reduce((a, b) => (b[1] > a[1] ? b : a));
+        load();
         return;
       }
-      mark(filled);
+      looking = false;
+      drawTabs(filled);
       list.replaceChildren(...rows.map(row));
       list.scrollTop = 0;
       mine.hidden = !me || me.place <= SEEN_ROWS;
       mine.replaceChildren(...(mine.hidden ? [] : [row({ ...me, me: true })]));
       say(rows.length ? '' : t('emptyTop'));
     } catch (e) {
-      if (turn !== asked) return;
       console.warn('records', e);
+      if (turn !== asked) return;
       list.replaceChildren();
       mine.hidden = true;
       say(t('topFailed'));
     }
   }
 
-  function showAction() {
-    action.textContent = t(isPublic() ? 'leaveTop' : 'joinTop');
-    action.classList.toggle('quiet', isPublic());
-    about.textContent = t(!isPublic() ? 'joinTopAbout' : Object.keys(store.get('records2') ?? {}).length ? 'inTop' : 'inTopLater');
+  function showFoot() {
+    const joined = online.joined();
+    about.textContent = t(!joined ? 'outOfTop' : showsSteam() ? 'inTopSteam' : 'inTop');
+    action.textContent = t(joined ? 'leaveTop' : 'joinTop');
+    action.classList.toggle('quiet', joined);
+    steam.hidden = !library || !joined;
+    steam.textContent = t(showsSteam() ? 'hideSteam' : 'showSteam');
   }
 
-  async function toggle() {
-    const joining = !isPublic();
-    if (joining && !store.get('name')) {
-      about.textContent = t('needName');
-      return;
-    }
-    action.disabled = true;
-    let failed = false;
-    try {
-      store.set('public', joining);
-      await (joining ? publish() : forgetMe(recordsKey()));
-    } catch (e) {
-      console.warn('records', e);
-      store.set('public', !joining);
-      failed = true;
-    }
-    action.disabled = false;
-    showAction();
-    if (failed) about.textContent = t('topFailed');
-    else load(joining);
-  }
-
-  const box = el('dialog.top', { 'aria-labelledby': 'top', onclose: () => box.remove() },
+  const box = el('dialog.top', { 'aria-labelledby': 'top', onclose: () => {
+    box.remove();
+    if (!online.joined()) return;
+    online.seen(); // строка внизу окна прочитана, теперь рекорды можно отправлять
+    syncRecords().catch((e) => console.warn('records', e));
+  } },
     el('div.row', el('p.big', { id: 'top' }, t('leaderboard')), el('button.btn.quiet.slim', { type: 'button', onclick: () => box.close() }, t('close'))),
-    el('div.topbar', modes, ways),
+    el('div.topbar', tabs, rule),
     el('div.toplist', note, list, mine),
-    el('div.row', about, action));
+    el('div.row', about, el('div.row', steam, action)));
   say(t('loadingTop'));
-  showAction();
+  showFoot();
+  drawTabs(new Map());
   document.body.append(box);
   box.showModal();
-  load(true);
+  load();
 }
 const SEEN_ROWS = 8; // своя строка ниже этой стоит ещё и под списком, чтобы её не искать
-const currentTop = () => ({ mode: state.settings.mode, way: pace() });
 
 function nameLines(p, ...details) {
   const about = [p.id === state.me && t('you'), ...details].filter(Boolean).join(', ');
@@ -780,7 +770,6 @@ function avatar(p) {
   return face;
 }
 
-for (const [event, on] of [['pointerdown', true], ['keydown', false]]) addEventListener(event, () => document.documentElement.classList.toggle('pointing', on), true);
 
 // На телефоне клавиатура закрывает пол-экрана: пока открыт ввод, шапка прячется, а кадр ужимается под видимую часть.
 const fitKeyboard = () => document.documentElement.style.setProperty('--seen', `${Math.round(visualViewport.height)}px`);
@@ -1166,6 +1155,7 @@ function round(fresh) {
   const r = state.round;
   const playing = state.phase === 'play';
   if (fresh) {
+    if (!playing) shownAt = performance.now();
     const count = el('b', { 'aria-hidden': 'true' });
     const game = r.answer ?? r.about;
     const box = frame(r, playing);
@@ -1184,7 +1174,7 @@ function round(fresh) {
             : [el('p.big', verdict(r)), isDraw() && el('p.draw', t('lastHearts')), gameCard(game, r.owners)]),
         r.options ? el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton))
           : playing ? el('div.reply') : saidList(),
-        !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((isEndless() ? state.players[0].hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'))),
+        !playing && state.solo && el('button.btn', { type: 'button', 'aria-keyshortcuts': 'Space Enter', onclick: nextRound }, t((isEndless() ? state.players[0].hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'), el('kbd', { 'aria-hidden': 'true' }))),
       !isDuel() && el('aside.side', { 'data-board': '' })));
     if (playing) {
       box.step?.(0);
@@ -1236,13 +1226,13 @@ const standings = () => (state.solo ? scoreCard() : board(false));
 
 function scoreCard() {
   const [me] = state.players;
-  const best = record(state.settings.mode);
+  const best = bestNow();
   return el('div.scorecard',
     el('p', t('points')), el('p.big', String(me.score), me.gained ? el('small', ` +${me.gained}`) : null),
     el('dl',
       el('div', el('dt', t('multiplier')), el('dd', times(me.next))),
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
-      el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
+      el('div', el('dt', t('record')), el('dd', !tableNow() ? t('notCounted') : !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
     el('button.btn.quiet.slim', { type: 'button', onclick: () => {
       keepEndless();
@@ -1290,18 +1280,19 @@ function final(fresh) {
   const notice = state.notice && el('p.notice', t(state.notice.key, state.notice));
   if (state.solo) {
     const [{ score, stats }] = state.players;
-    const best = record(state.settings.mode);
-    const saved = saveRecord();
-    const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
+    const table = tableNow();
+    const best = bestNow();
+    saveRecord();
+    const note = !table ? null : score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
       : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
-    const place = score > best && isPublic() && connected() && el('dd', '…'); // строка стоит сразу, чтобы экран потом не сдвинулся
-    saved.then(() => place && topOf(boardsOf(state.settings.mode, pace()), recordsKey()))
+    const place = table && score > best && online.joined() && connected() && el('dd', '…'); // строка стоит сразу, чтобы экран потом не сдвинулся
+    syncRecords().then(() => place && online.top(table))
       .then((top) => place && (place.textContent = top.me ? String(top.me.place) : t('none')))
       .catch((e) => {
         console.warn('records', e);
         if (place) place.textContent = t('none');
       });
-    if (connected()) again.append(el('button.btn.quiet', { type: 'button', onclick: () => openTop(currentTop()) }, t('leaderboard')));
+    if (connected()) again.append(el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')));
     const fact = (name, value) => el('div', el('dt', name), el('dd', value));
     app.replaceChildren(bar(), el('section.results',
       el('h1', t('nPoints', { n: score })), note && el('p.lead', note), notice,
@@ -1322,11 +1313,33 @@ function final(fresh) {
 const playedList = () => el('section.played', el('h2', t('played')), el('ol', state.history.map((g) =>
   el('li', el('img', { src: g.cover, alt: '', loading: 'lazy' }), el('b', g.title), gameLink(g)))));
 
-// Цифры 1–8 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
+// Кнопку, на которую перешли клавишей Tab, пробел и Enter нажимают как обычно. После мыши фокус случайный, поэтому и рамка видна только после Tab.
+let tabbed = false;
+const setTabbed = (on) => document.documentElement.classList.toggle('tabbing', (tabbed = on));
+addEventListener('pointerdown', () => setTabbed(false), true);
+addEventListener('keydown', (e) => e.key === 'Tab' && !e.altKey && !e.ctrlKey && setTabbed(true), true);
+let shownAt = 0; // когда показан ответ
+let taken = false; // пробел уже сработал, и браузер не должен нажать им кнопку в фокусе
+addEventListener('keyup', (e) => {
+  if (taken && e.key === ' ') e.preventDefault();
+  taken = false;
+}, true);
+
+// Цифры 1–8 отвечают с клавиатуры, пробел и Enter в игре одному переходят к следующему раунду.
 addEventListener('keydown', (e) => {
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog')) return;
-  if (e.key === 'Enter' && state?.solo && state.phase === 'reveal' && !e.target.closest?.('button, a')) nextRound();
-  if (state?.phase === 'play' && state.round.options && /^[1-8]$/.test(e.key)) app.querySelectorAll('.answer')[Number(e.key) - 1]?.click();
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog')) return;
+  if (['Enter', ' '].includes(e.key) && state?.solo && state.phase === 'reveal') {
+    if (tabbed && e.target.closest?.('button, a') && !e.target.matches('[aria-keyshortcuts]')) return;
+    e.preventDefault();
+    taken = true;
+    if (e.repeat || e.timeStamp < shownAt) return; // клавишу держат или этим же нажатием дали ответ
+    setTabbed(false);
+    nextRound();
+    return;
+  }
+  if (e.repeat || state?.phase !== 'play' || !state.round.options || !/^[1-8]$/.test(e.key)) return;
+  setTabbed(false);
+  app.querySelectorAll('.answer')[Number(e.key) - 1]?.click();
 });
 
 function boot() {
