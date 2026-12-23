@@ -6,6 +6,7 @@ import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
+import { Profiles } from '../worker/profiles.js';
 import { maxScore, Records } from '../worker/records.js';
 import { toDetails } from '../worker/steam.js';
 
@@ -560,18 +561,18 @@ test('посредник: ачивки игры и сколько открыл �
   assert.equal((await get('/progress?user=gabe&ids=620')).error, 'badRequest');
 });
 
-/** Таблица рекордов поверх настоящей SQLite, запросы идут через посредника. */
-function recordsApi() {
+/** Рекорды или профили поверх настоящей SQLite, запросы идут через посредника. */
+function recordsApi(Store = Records, name = 'records') {
   const db = new DatabaseSync(':memory:');
   const exec = (query, ...values) => {
     if (/^(CREATE|ALTER)/.test(query)) return db.exec(query);
     const rows = db.prepare(query).all(...values);
     return { toArray: () => rows };
   };
-  const object = new Records({ storage: { sql: { exec } } });
-  const env = { ORIGINS: 'https://a.example', RECORDS: { idFromName: String, get: () => object } };
+  const object = new Store({ storage: { sql: { exec } } });
+  const env = { ORIGINS: 'https://a.example', [name.toUpperCase()]: { idFromName: String, get: () => object } };
   return async (path, body, { origin = 'https://a.example', method = 'POST', ip = '1.1.1.1' } = {}) => {
-    const response = await worker.fetch(new Request(`https://w.example/records/${path}`, { method, headers: { Origin: origin, 'CF-Connecting-IP': ip }, ...(method === 'POST' && { body: JSON.stringify(body) }) }), env);
+    const response = await worker.fetch(new Request(`https://w.example/${name}/${path}`, { method, headers: { Origin: origin, 'CF-Connecting-IP': ip }, ...(method === 'POST' && { body: JSON.stringify(body) }) }), env);
     return { status: response.status, ...(response.status !== 204 && await response.json()) };
   };
 }
@@ -671,4 +672,48 @@ test('таблица рекордов: в Guezus тринадцать котят
   };
   assert.deepEqual([await shown('guezus', 'liked:5:20', 12), await shown('guezus', 'liked:5:20', 13)], [12, null]);
   assert.deepEqual([await shown('gamezus', 'shot:hits::5:30', 11), await shown('gamezus', 'shot:hits::5:30', 12)], [11, null]);
+});
+
+test('профили гостей: сохранить, открыть, забыть', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 12) });
+  const ask = recordsApi(Profiles, 'profiles');
+  const code = 'ABCDEFGH23';
+  assert.equal((await ask('load', { code })).status, 404);
+  assert.deepEqual(await ask('save', { code, data: { songs: ['Кино'] } }), { status: 200, at: Date.now() });
+  const first = Date.now();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(await ask('load', { code }), { status: 200, data: { songs: ['Кино'] }, at: first });
+  await ask('save', { code, data: { songs: [] } });
+  assert.deepEqual(await ask('load', { code }), { status: 200, data: { songs: [] }, at: first + 1000 });
+  assert.equal((await ask('load', { code: 'ABCDEFGH24' })).status, 404);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await ask('forget', { code }), { status: 200 });
+  assert.equal((await ask('load', { code })).status, 404);
+  for (const bad of [{ code: 'abcdefgh23', data: {} }, { code: 'ABCDEFGHI1', data: {} }, { code, data: [] }, { code, data: 'x' }, { code }]) assert.equal((await ask('save', bad)).status, 400);
+  assert.equal((await ask('save', { code, data: {} }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await ask('save', null, { method: 'OPTIONS' })).status, 204);
+});
+
+test('профили гостей: пределы и срок хранения', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 12) });
+  const day = 86_400_000;
+  const ask = recordsApi(Profiles, 'profiles');
+  const codeOf = (i) => `ABCDEFGH${'23456789'[i >> 3]}${'23456789'[i % 8]}`;
+  const wrap = JSON.stringify({ s: '' }).length;
+  assert.equal((await ask('save', { code: codeOf(0), data: { s: 'я'.repeat((300 * 1024 - wrap) / 2) } })).status, 200);
+  assert.equal((await ask('save', { code: codeOf(0), data: { s: 'я'.repeat((300 * 1024 - wrap) / 2 + 1) } })).status, 413);
+  assert.equal((await ask('save', { code: codeOf(0), data: { s: 'я'.repeat(300 * 1024) } })).status, 413);
+  for (let i = 1; i < 20; i++) assert.equal((await ask('save', { code: codeOf(i), data: {} })).status, 200);
+  assert.equal((await ask('save', { code: codeOf(20), data: {} })).status, 429); // двадцать первый новый за сутки
+  assert.equal((await ask('save', { code: codeOf(1), data: { a: 1 } })).status, 200); // прежние сохраняются
+  assert.equal((await ask('save', { code: codeOf(21), data: {} }, { ip: '9.9.9.9' })).status, 200);
+  t.mock.timers.tick(day);
+  assert.equal((await ask('save', { code: codeOf(20), data: {} })).status, 200);
+  let last;
+  for (let i = 0; i < 31; i++) last = await ask('load', { code: codeOf(1) }, { ip: '2.2.2.2' });
+  assert.equal(last.status, 429);
+  t.mock.timers.tick(300 * day);
+  assert.equal((await ask('load', { code: codeOf(2) })).status, 200); // открыли, значит нужен
+  t.mock.timers.tick(200 * day);
+  assert.equal((await ask('load', { code: codeOf(2) })).status, 200);
+  assert.equal((await ask('load', { code: codeOf(3) })).status, 404);
 });

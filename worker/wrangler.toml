@@ -17,3 +17,12 @@ class_name = "Records"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Records"]
+
+# Профили гостей Guezus, в отдельной базе.
+[[durable_objects.bindings]]
+name = "PROFILES"
+class_name = "Profiles"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Profiles"]

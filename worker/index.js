@@ -1,15 +1,20 @@
 // Посредник между игрой, Steam и IGDB: прячет ключи и разрешает браузеру читать ответы. 
-// Хранит только таблицу рекордов (records.js).
+// Хранит только таблицу рекордов (records.js) и профили гостей Guezus (profiles.js).
 // Секреты STEAM_KEY, TWITCH_ID, TWITCH_SECRET и переменная ORIGINS (адреса игры через запятую) задаются в настройках Cloudflare.
 import { awards, progress } from './awards.js';
 import { isPage, series, world } from './igdb.js';
+export { Profiles } from './profiles.js';
 export { Records } from './records.js';
 import { STEAM, itemsUrl, toDetails } from './steam.js';
 
 const MAX_IDS = 50;
 const MAX_AWARDS = 12; // по три запроса к Steam на игру, а Cloudflare разрешает 50 на обращение
 const MAX_GAMES = 5000;
-const MAX_BODY = 8192;
+// Что хранится у нас: путь, база и предел тела запроса в байтах.
+const STORES = {
+  records: { binding: 'RECORDS', maxBody: 16_384 },
+  profiles: { binding: 'PROFILES', maxBody: 400 * 1024 }, // данные до 300 КБ и запас на запись кириллицы кодами
+};
 
 class Refusal extends Error {
   constructor(code, status) {
@@ -69,13 +74,14 @@ async function details(ids, key) {
   return toDetails(await response.json());
 }
 
-/** Таблица рекордов: тело проверяет Records, здесь только размер. Адрес нужен ей для ограничения частоты. */
-async function records(request, url, env) {
-  if (!env.RECORDS) throw new Refusal('noRecords', 500);
-  const body = await request.text();
-  if (body.length > MAX_BODY) throw new Refusal('badRequest', 413);
-  const answer = await env.RECORDS.get(env.RECORDS.idFromName('all')).fetch(new Request(`https://records${url.pathname}`, { method: 'POST', body, headers: { 'X-Address': request.headers.get('CF-Connecting-IP') ?? '' } }));
-  return [await answer.json(), answer.status];
+/** Тело проверяет сама база, здесь только размер. Адрес нужен ей для ограничения частоты. Ответ передаём не разбирая. */
+async function ask({ binding, maxBody }, request, url, env) {
+  const base = env[binding];
+  if (!base) throw new Refusal('noStore', 500);
+  if (Number(request.headers.get('Content-Length')) > maxBody) throw new Refusal('badRequest', 413);
+  const body = await request.arrayBuffer();
+  if (body.byteLength > maxBody) throw new Refusal('badRequest', 413);
+  return base.get(base.idFromName('all')).fetch(new Request(`https://store${url.pathname}`, { method: 'POST', body, headers: { 'X-Address': request.headers.get('CF-Connecting-IP') ?? '' } }));
 }
 
 export default {
@@ -87,15 +93,17 @@ export default {
     const reply = (body, status = 200, age = 0) => new Response(JSON.stringify(body), { status, headers: { ...headers, 'Cache-Control': age ? `public, max-age=${age}` : 'no-store' } });
     if (!allowed.includes(origin)) return reply({ error: 'origin' }, 403);
     headers['Access-Control-Allow-Origin'] = origin;
-    if (url.pathname.startsWith('/records/')) {
+    const store = STORES[/^\/(records|profiles)\//.exec(url.pathname)?.[1]];
+    if (store) {
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
       if (request.method !== 'POST') return reply({ error: 'badRequest' }, 405);
       try {
-        return reply(...await records(request, url, env));
+        const answer = await ask(store, request, url, env);
+        return new Response(answer.body, { status: answer.status, headers: { ...headers, 'Cache-Control': 'no-store' } });
       } catch (e) {
         if (e instanceof Refusal) return reply({ error: e.message }, e.status);
         console.error(e.name);
-        return reply({ error: 'recordsDown' }, 503);
+        return reply({ error: 'storeDown' }, 503);
       }
     }
     if (request.method !== 'GET') return reply({ error: 'badRequest' }, 405);
@@ -109,12 +117,12 @@ export default {
       if (url.pathname === '/series') return reply(await series(idList(url.searchParams.get('ids'), /^-?[1-9]\d{0,9}$/), env), 200, 86400);
       if (url.pathname === '/library') return reply(await library(url.searchParams.get('user') ?? '', env.STEAM_KEY));
       if (url.pathname === '/games') return reply(await details(url.searchParams.get('ids'), env.STEAM_KEY), 200, 86400);
-      const ask = (path, params) => steam(path, params, env.STEAM_KEY);
-      if (url.pathname === '/awards') return reply(await awards(idList(url.searchParams.get('ids'), /^[1-9]\d{0,9}$/, MAX_AWARDS), ask), 200, 86400);
+      const askSteam = (path, params) => steam(path, params, env.STEAM_KEY);
+      if (url.pathname === '/awards') return reply(await awards(idList(url.searchParams.get('ids'), /^[1-9]\d{0,9}$/, MAX_AWARDS), askSteam), 200, 86400);
       if (url.pathname === '/progress') {
         const user = url.searchParams.get('user') ?? '';
         if (!/^7656119\d{10}$/.test(user)) throw new Refusal('badRequest', 400);
-        return reply(await progress(user, idList(url.searchParams.get('ids'), /^[1-9]\d{0,9}$/), ask));
+        return reply(await progress(user, idList(url.searchParams.get('ids'), /^[1-9]\d{0,9}$/), askSteam));
       }
       return reply({ error: 'badRequest' }, 404);
     } catch (e) {

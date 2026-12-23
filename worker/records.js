@@ -1,5 +1,7 @@
 // Онлайн-таблица рекордов игры одному, общая для Gamezus и Guezus. Хранит имя, аватарку и лучшие очки.
 // Очки считает браузер игрока, поэтому сервер проверяет только, возможны ли они по правилам.
+import { Visits } from './visits.js';
+
 export const GAMES = {
   gamezus: {
     // режим : игры : хард : без таймера и картинки, либо раунды и секунды
@@ -46,25 +48,16 @@ async function playerOf(game, key) {
 export class Records {
   constructor(state) {
     this.sql = state.storage.sql;
-    this.visits = new Map(); // адреса живут только в памяти и не дольше минуты
+    this.visits = new Visits(PER_MINUTE);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scores (game TEXT NOT NULL, board TEXT NOT NULL, player TEXT NOT NULL, score INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, board, player));
       CREATE INDEX IF NOT EXISTS ranking ON scores (game, board, score DESC, at);`);
     if (!this.sql.exec('PRAGMA table_info(players)').toArray().some((c) => c.name === 'photo')) this.sql.exec('ALTER TABLE players ADD COLUMN photo TEXT');
   }
 
-  isBusy(address) {
-    const minute = Math.floor(Date.now() / 60_000);
-    if (minute !== this.minute) this.visits.clear();
-    this.minute = minute;
-    const count = (this.visits.get(address) ?? 0) + 1;
-    this.visits.set(address, count);
-    return count > PER_MINUTE;
-  }
-
   async fetch(request) {
     const reply = (body, status = 200) => Response.json(body, { status });
-    if (this.isBusy(request.headers.get('X-Address') ?? '')) return reply({ error: 'busy' }, 429);
+    if (this.visits.isBusy(request.headers.get('X-Address') ?? '')) return reply({ error: 'busy' }, 429);
     const body = await request.json().catch(() => null);
     const { game, key } = body ?? {};
     if (typeof game !== 'string' || !Object.hasOwn(GAMES, game)) return reply({ error: 'badRequest' }, 400);
