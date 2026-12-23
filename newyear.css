@@ -1,0 +1,13 @@
+/* Новогоднее оформление, подключается из js/newyear.js. Ничего не сдвигает: всё лежит вне потока и не ловит нажатия. */
+.ny-sky, .ny-drifts { position: fixed; top: 0; left: 0; pointer-events: none; scroll-margin: var(--top) 0 0 var(--dot); /* отсюда скрипт узнаёт размеры в точках экрана */ }
+.ny-sky { z-index: -1; image-rendering: pixelated; }
+.backdrop .ny-sky { position: absolute; z-index: auto; }
+.ny-drifts { z-index: 4; width: 100vw; height: 100vh; height: 100dvh; }
+
+/* Колпак на логотипе. Логотип 49 на 8 точек стоит в середине кнопки, --ny-* в тех же точках задаёт скрипт. */
+.logo { position: relative; }
+.logo::after { content: ''; position: absolute; left: calc(var(--ny-at) / 49 * 100%); top: 50%; width: calc(var(--ny-wide) / 49 * 100%); aspect-ratio: var(--ny-wide) / var(--ny-tall); margin-top: calc((var(--ny-up) + 4) / -49 * 100%); background: var(--ny-hat) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; pointer-events: none; }
+/* На главной колпаку и гирлянде нужно место над логотипом, надпись там повторяет заголовок */
+.strip > span { visibility: hidden; }
+.cover { overflow-x: clip; }
+.backdrop { overflow: hidden; }
