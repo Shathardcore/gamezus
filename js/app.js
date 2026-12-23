@@ -515,50 +515,63 @@ function segment(name, values, label = String) {
   return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, label(v))));
 }
 
-const settingRow = (name, values, title, label) => el('div.pick', el('span', title), segment(name, values, label));
+const settingRow = (id, title, ...controls) => el('div.pick', { 'data-row': id }, el('span', title), el('div', controls));
 
 function lobby(fresh) {
   if (fresh) {
     picture = null;
     app.replaceChildren(
       bar(),
-      el('p.notice', { role: 'alert', 'data-notice': '' }),
       state.solo
         ? el('section.invite', el('p.big', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
         : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
-          state.solo && el('div.paces', el('h2', t('howToPlay')), segment('pace', PACES, t), el('p', { 'data-pace': '' })),
+          state.solo && el('div.paces', el('h2', t('howToPlay')), segment('pace', PACES, t), el('div', PACES.map((id) => el('p', { 'data-about': id }, t(`${id}About`))))),
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
             el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b'), el('span')))),
-          el('button.toggle.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('hard')), t('hardAbout'))),
-          settingRow('source', SOURCES.filter((id) => id !== 'world' || connected()), t('source'), (id) => t(id === 'ours' && state.solo ? 'mine' : id)),
-          settingRow('art', ARTS, t('pictures'), t),
-          el('div.pick', el('span', { 'data-length': '' }), segment('rounds', ROUNDS), segment('hearts', HEARTS),
-            !state.solo && el('button.knockout', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', t('duel'))),
-            el('p', { 'data-duel': '' }, t('duelAbout'))),
-          settingRow('seconds', SECONDS, t('secondsToAnswer')),
+          // Строк всегда поровну и одной высоты: что ни выбери, ничего не сдвигается.
+          el('div.picks-list',
+            settingRow('hard', t('difficulty'), segment('hard', [false, true], (hard) => t(hard ? 'hardAbout' : 'normal'))),
+            settingRow('source', t('source'), segment('source', SOURCES.filter((id) => id !== 'world' || connected()), (id) => t(id === 'ours' && state.solo ? 'mine' : id))),
+            settingRow('length', '', segment('rounds', ROUNDS), segment('hearts', HEARTS), state.solo
+              ? el('div.seg.still', { 'data-lives': '', role: 'img', 'aria-label': '3' }, [1, 2, 3].map(() => drawing('i', heartSvg(true))))
+              : el('button.knockout', { type: 'button', role: 'switch', title: t('duelAbout'), onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', t('duel')))),
+            settingRow('extra', '', segment('seconds', SECONDS), segment('art', ARTS, t), el('div.seg.still', { 'data-clues': '' }, t('onlyAchievements')))),
           el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
-          el('p', { 'data-wait': '' })),
+          el('p', { 'data-wait': '' }),
+          el('p.notice', { role: 'alert', 'data-notice': '' })),
         el('section.crew', el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }))));
   }
   const $ = (s) => app.querySelector(s);
-  $('[data-notice]').hidden = !state.notice;
-  $('[data-notice]').textContent = state.notice ? t(state.notice.key, state.notice) : '';
+  const notice = $('[data-notice]');
+  const news = notice.hidden || fresh;
+  notice.hidden = !state.notice;
+  notice.textContent = state.notice ? t(state.notice.key, state.notice) : '';
+  if (news && state.notice) notice.scrollIntoView({ block: 'nearest' });
   const rivalry = isRivalry(state.settings.mode);
+  // Сравнивать можно только игры из библиотек, и вводить там нечего.
+  const chosen = { ...state.settings, pace: pace(), hard: isHard(), ...(rivalry && { source: 'ours' }) };
   for (const b of app.querySelectorAll('[data-set]')) {
-    const only = b.dataset.set === 'source' && rivalry; // сравнивать можно только игры из библиотек
-    b.setAttribute('aria-pressed', String((only ? 'ours' : String(b.dataset.set === 'pace' ? pace() : state.settings[b.dataset.set])) === b.dataset.value));
-    b.disabled = !state.isHost || only;
+    const { set, value } = b.dataset;
+    b.setAttribute('aria-pressed', String(String(chosen[set]) === value));
+    b.disabled = !state.isHost || (rivalry && ['source', 'hard'].includes(set));
   }
-  $('[data-length]').textContent = t(isDuel() ? 'hearts' : 'rounds');
-  $('[data-length]').parentNode.hidden = isEndless();
-  $('[data-set=rounds]').parentNode.hidden = isDuel();
-  $('[data-set=hearts]').parentNode.hidden = !isDuel();
-  $('[data-duel]').hidden = !isDuel();
-  const duel = $('.knockout');
-  if (duel) {
+  const show = (selector, on) => ($(selector).closest('.seg').hidden = !on);
+  $('[data-row=length] > span').textContent = t(isDuel() || isEndless() ? 'hearts' : 'rounds');
+  show('[data-set=rounds]', !isDuel() && !isEndless());
+  show('[data-set=hearts]', isDuel());
+  const arty = isCalm() && state.settings.mode !== 'clues';
+  $('[data-row=extra] > span').textContent = t(isCalm() ? 'pictures' : 'secondsToAnswer');
+  show('[data-set=seconds]', !isCalm());
+  show('[data-set=art]', arty);
+  show('[data-clues]', isCalm() && !arty);
+  if (state.solo) {
+    show('[data-lives]', isEndless());
+    for (const p of app.querySelectorAll('[data-about]')) p.classList.toggle('on', p.dataset.about === pace());
+  } else {
+    const duel = $('.knockout');
     duel.setAttribute('aria-checked', String(isDuel()));
     duel.disabled = !state.isHost;
     duel.firstChild.innerHTML = isDuel() ? heartSvg(true) : heartOutline;
@@ -567,11 +580,6 @@ function lobby(fresh) {
     b.children[1].textContent = t(modeText(b.dataset.value));
     b.children[2].textContent = t(aboutText(b.dataset.value));
   }
-  if (state.solo) $('[data-pace]').textContent = t(`${pace()}About`);
-  $('[data-set=seconds]').closest('.pick').hidden = isCalm();
-  $('[data-set=art]').closest('.pick').hidden = !isCalm() || state.settings.mode === 'clues';
-  $('.hard').setAttribute('aria-checked', String(isHard()));
-  $('.hard').disabled = !state.isHost || rivalry;
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
@@ -796,8 +804,9 @@ function lineUp() {
 function versus() {
   const all = lineUp();
   let [wide, narrow] = COLUMNS[all.length] ?? [4, 4];
-  if (wide === 6 && state.settings.hearts > 5) wide = 3; // семь сердечек в узкий столбец не влезают
-  return el(all.length > 2 ? 'div.versus.many' : 'div.versus', { style: `--wide:${wide};--narrow:${narrow}` }, all.map((p) => {
+  const count = state.settings.hearts > 7; // десять сердечек в узком столбце не разглядеть: одно и число
+  if (wide === 6 && state.settings.hearts > 5 && !count) wide = 3; // семь сердечек в узкий столбец не влезают
+  return el(all.length < 3 ? 'div.versus' : count ? 'div.versus.many.count' : 'div.versus.many', { style: `--wide:${wide};--narrow:${narrow}` }, all.map((p) => {
     const answering = state.phase === 'play' && p.online && p.hearts > 0;
     const about = t(p.answered ? 'answered' : 'thinking');
     const chip = el('div.fighter',

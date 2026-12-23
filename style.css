@@ -26,7 +26,7 @@
   color-scheme: dark;
 }
 /* Углы срезаны на одну точку: четыре тени без размытия вместо рамки. */
-.btn, input, .seg, .knockout, .mode, .answer, .hints li, .sent, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .toggle i, .burst {
+.btn, input, .seg, .knockout, .mode, .answer, .hints li, .sent, .sheet, .invite, .scorecard, .notice, .frame, dialog, #toast, .burst {
   --edge: var(--deep);
   box-shadow: 0 calc(var(--dot) * -1) var(--edge), 0 var(--dot) var(--edge), calc(var(--dot) * -1) 0 var(--edge), var(--dot) 0 var(--edge);
 }
@@ -128,17 +128,20 @@ dialog::backdrop { background: #151927b8; }
 .mode span { font-size: .9rem; color: var(--soft); }
 .mode:hover:not(:disabled, [aria-pressed=true]) { background: var(--raised); }
 .mode[aria-pressed=true] { background: var(--raised); --edge: var(--sand); }
-.paces { display: grid; gap: 14px; justify-items: start; }
-.paces p { color: var(--soft); min-height: 2lh; }
-.toggle { display: flex; align-items: center; gap: 18px; min-height: 52px; padding-left: var(--dot); text-align: left; justify-self: start; }
-.toggle span { display: grid; line-height: 1.3; font-size: .9rem; color: var(--soft); }
-.toggle b { font: 400 .85rem/1.5 var(--head); color: var(--text); }
-.toggle i { flex: none; width: 56px; height: 28px; background: linear-gradient(var(--soft), var(--soft)) 0 0 / 28px 28px no-repeat var(--panel); }
-.toggle[aria-checked=true] i { background: linear-gradient(var(--sand), var(--sand)) 28px 0 / 28px 28px no-repeat var(--rust); }
-.toggle:disabled { opacity: .55; }
-.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
-.pick > span { flex: 0 0 90px; font-weight: 500; }
-.pick > p { flex-basis: 100%; font-size: .9rem; color: var(--soft); }
+.paces { display: grid; gap: 14px; }
+.paces > div:last-child { display: grid; }
+.paces p { grid-area: 1 / 1; visibility: hidden; color: var(--soft); } /* высота по самому длинному описанию */
+.paces p.on { visibility: visible; }
+/* Все настройки одного вида: подпись и полоса на всю ширину. */
+.picks-list { display: grid; gap: 14px; }
+.pick { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: center; gap: 8px 18px; }
+.pick > span { font-weight: 500; }
+.pick > div { display: flex; gap: 14px; }
+.setup .seg { flex: 1; min-width: 0; }
+.setup .seg button { flex: 1 1 auto; padding-inline: 8px; }
+.pick [data-set=rounds], .pick [data-set=hearts], .pick [data-set=seconds] { flex-basis: 0; }
+.still { min-height: 44px; align-items: center; justify-content: center; gap: 6px; font-weight: 600; color: var(--soft); }
+.still i { width: 24px; line-height: 0; }
 .knockout { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 14px 4px 10px; background: var(--panel); }
 .knockout i { width: 28px; line-height: 0; }
 .knockout b { font: 400 .85rem/1 var(--head); color: var(--soft); }
@@ -295,7 +298,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 .fighter.me .nick { color: var(--sand); }
 .fighter.off { opacity: .55; }
 .hearts { display: flex; gap: 4px; }
-.hearts i { width: 26px; line-height: 0; }
+.hearts i { flex: 0 1 26px; min-width: 0; line-height: 0; } /* десять сердечек сжимаются до ширины столбца */
 .hearts .lost { animation: hurt .9s steps(1) both; }
 @keyframes hurt { 0%, 40%, 80% { filter: brightness(2.4); transform: translateY(-3px); } 20%, 60%, 100% { filter: none; transform: none; } }
 .results .versus { max-width: 720px; }
@@ -306,9 +309,12 @@ dd { margin: 0; font-weight: 600; text-align: right; }
 .versus.many .fighter .face { grid-area: 1 / 1 / 3 / 2; width: 40px; height: 40px; }
 .versus.many .badge { width: 18px; }
 .versus.many .hearts { flex-direction: row; gap: 1px; }
-.versus.many .hearts i { width: min(20px, 14%); }
-.bar .hearts i { width: 22px; }
+.versus.many .hearts i { flex-basis: 20px; }
+.bar .hearts i { flex-basis: 22px; }
 .hearts b { display: none; font: 400 .8rem/1 var(--head); }
+.versus.count .hearts { align-items: center; gap: 6px; }
+.versus.count .hearts i:not(:first-child) { display: none; }
+.versus.count .hearts b { display: block; }
 .draw { color: var(--soft); }
 .results .versus.many { max-width: none; }
 
@@ -351,10 +357,13 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .invite .btn { flex: 1 1 auto; }
   .bar .logo { width: 118px; }
   .bar .langs button { min-width: 38px; padding: 4px; }
-  .pick > span { flex-basis: 100%; }
+  .pick { grid-template-columns: minmax(0, 1fr); }
   .seg button { padding-inline: 11px; }
+  .pick > div { gap: 10px; }
+  .knockout { padding-inline: 8px 10px; gap: 7px; }
+  .setup .seg button { min-width: 36px; padding-inline: 4px; font-size: clamp(.82rem, 4.2vw, 1rem); }
   .modes { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .mode { grid-template-columns: 48px 1fr; min-height: 66px; padding-block: 8px; }
+  .mode { grid-template-columns: 48px 1fr; min-height: 76px; padding-block: 8px; }
   .mode i svg { width: 48px; height: 48px; }
   .codebox .big { font-size: 1.4rem; }
   .main { gap: 12px; }
@@ -382,7 +391,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .fighter .face { width: 40px; height: 40px; }
   .fighter .badge { width: 18px; }
   .hearts { gap: 1px; }
-  .hearts i { width: min(22px, 14%); }
+  .hearts i { flex-basis: 22px; }
   .duel .frame { max-height: none; }
   .on-reveal .duel .frame { max-height: 26dvh; }
   .versus.many { grid-template-columns: repeat(var(--narrow), minmax(0, 1fr)); gap: 10px; }
@@ -390,7 +399,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .versus.many .fighter .face { width: 32px; height: 32px; }
   .versus.many .badge { width: 15px; }
   .versus.many .hearts { align-items: center; gap: 5px; }
-  .versus.many .hearts i { width: 15px; }
+  .versus.many .hearts i { flex-basis: 15px; }
   .versus.many .hearts i:not(:first-child) { display: none; }
   .versus.many .hearts b { display: block; }
   .hints, .said { grid-template-columns: minmax(0, 1fr); gap: 9px; }

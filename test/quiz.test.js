@@ -187,8 +187,10 @@ test('дуэль: последние сердечки не сгорают у в�
 
 test('дуэль кончается, даже если все угадывают', async (t) => {
   const { end } = await duel(t, [() => true, () => true], { hearts: 7 });
-  assert.equal(end.n, 30);
+  assert.equal(end.n, 35);
   assert.equal(end.players[1].hearts, 7);
+  assert.equal((await duel(t, [() => true, () => true], { hearts: 3 })).end.n, 30);
+  assert.equal((await duel(t, [() => true, () => true], { hearts: 10 })).end.n, 50);
 });
 
 test('бесконечная игра: три сердечка, пул идёт по кругу, на нуле итоги', async (t) => {

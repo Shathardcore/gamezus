@@ -10,7 +10,7 @@ export const isRivalry = (mode) => RIVALRY.includes(mode);
 export const SOURCES = ['ours', 'hits', 'world'];
 export const ROUNDS = [5, 10, 15, 20];
 export const SECONDS = [15, 30, 45];
-export const HEARTS = [3, 5, 7];
+export const HEARTS = [3, 5, 7, 10];
 export const MAX_PLAYERS = 8;
 export const SPRITES = 12;
 const MAX_GAMES = 5000;
@@ -26,7 +26,7 @@ const PROBE = 150; // у скольких игр за раз спрашивае�
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const FAMOUS = 400;
-const DUEL_ROUNDS = 30; // предел дуэли: если все угадывают, сердечки не тают
+const duelRounds = (hearts) => Math.max(30, hearts * 5); // предел дуэли: если все угадывают, сердечки не тают
 const ENDLESS_HEARTS = 3;
 const REFILL = 20; // бесконечная игра: порция игр про запас
 const LOW = 10; // столько игр впереди, когда пора за следующей порцией
@@ -295,7 +295,7 @@ export class Room {
   /** Собирает раунды на всю игру. Возвращает причину, если играть не во что. */
   async prepare() {
     const { mode, source, duel, endless } = this.settings;
-    const rounds = this.fighters ? DUEL_ROUNDS : this.settings.rounds;
+    const rounds = this.fighters ? duelRounds(this.settings.hearts) : this.settings.rounds;
     if (duel && this.fighters.length < 2) return { key: 'needRival' };
     // Готовые описания: их названия попадают и в подсказки, чтобы маленькая библиотека не выдавала ответ.
     const rivalry = isRivalry(mode);
@@ -500,7 +500,7 @@ export class Room {
   async nextRound() {
     clearTimeout(this.timer);
     const { duel, endless, rounds } = this.settings;
-    const over = endless ? !this.alive().length : duel ? this.alive().length < 2 || this.n >= DUEL_ROUNDS : this.n >= rounds;
+    const over = endless ? !this.alive().length : duel ? this.alive().length < 2 || this.n >= duelRounds(this.settings.hearts) : this.n >= rounds;
     if (endless && !over && this.queue.length < LOW) {
       const { gameId } = this;
       const refill = this.refill();
