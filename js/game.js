@@ -1,16 +1,20 @@
 // Правила: комната, выбор игр, раунды и очки. Работает во вкладке ведущего, сети и экранов не касается.
 
+import { turnsFor } from './board.js';
+import { Campaign } from './campaign.js';
 import { canon, givesAway, isRight, plainName, sameSeries } from './names.js';
 
 const PICTURES = ['shot', 'zoom', 'pixels'];
 const RIVALRY = ['hours', 'trophies']; // угадывают не игру, а игрока
 export const SOLO_MODES = [...PICTURES, 'clues'];
-export const MODES = [...SOLO_MODES, ...RIVALRY];
+export const FIELD = 'conquest'; // «Захват»: партия на поле, вопросы в ней из режимов SOLO_MODES вперемешку
+export const MODES = [...SOLO_MODES, ...RIVALRY, FIELD];
 export const isRivalry = (mode) => RIVALRY.includes(mode);
 export const SOURCES = ['ours', 'hits', 'world'];
 export const ROUNDS = [5, 10, 15, 20];
 export const SECONDS = [15, 30, 45];
 export const HEARTS = [3, 5, 7, 10];
+export const TEAMS = { 2: 4, 3: 5, 4: 7 }; // число команд «Захвата» и сколько для них нужно игроков
 export const MAX_PLAYERS = 8;
 export const SPRITES = 12;
 const MAX_GAMES = 5000;
@@ -32,6 +36,9 @@ const REFILL = 20; // бесконечная игра: порция игр пр�
 const LOW = 10; // столько игр впереди, когда пора за следующей порцией
 const TRIES = 3; // попыток ввести название за раунд
 const TYPING_MS = 3000; // столько времени на ввод названия не отнимает очков
+const FIELD_SECONDS = 15; // вопросов в «Захвате» в несколько раз больше, поэтому они короче
+const FIELD_REVEAL = 4500;
+const SPARES = 12; // дополнительных вопросов про запас
 const HOST_BACK_MS = 20_000; // столько вернувшийся ведущий ждёт остальных
 const SPARED = 3; // столько раундов за игру обрыв связи не отнимает сердечек: без предела дуэль с ушедшим тянулась бы до конца
 const MAX_NAMES = 4000; // подсказок на всю игру: больше незачем гонять по сети
@@ -72,11 +79,11 @@ const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 
 
 export class Room {
   /** details из steam.js: hits(), world(), games(ids), series(ids), awards(ids), progress(steam, ids) */
-  constructor(code, details, { loadMs = 7000, revealMs = 8000, holdMs = 6000, solo = false } = {}) {
-    Object.assign(this, { code, details, loadMs, revealMs, holdMs, solo });
+  constructor(code, details, { loadMs = 7000, revealMs = 8000, holdMs = 6000, fieldTimes = {}, solo = false } = {}) {
+    Object.assign(this, { code, details, loadMs, revealMs, holdMs, fieldTimes, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, calm: false, art: 'mix', rounds: 10, hearts: 3, seconds: 30 };
+    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, calm: false, art: 'mix', rounds: 10, hearts: 3, seconds: 30, teams: 0 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -85,6 +92,7 @@ export class Room {
     this.gameId = 0;
     this.names = []; // подсказки к вводу
     this.fighters = null; // участники, пока идёт дуэль или бесконечная игра
+    this.campaign = null; // партия «Захвата»
     this.history = [];
     this.elapsed = 0; // сколько раунда прошло до того, как у ведущего обновилась страница
   }
@@ -102,9 +110,11 @@ export class Room {
       const taken = new Set([...this.players.values()].map((q) => q.color));
       p.color = [...Array(MAX_PLAYERS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
+      this.toSmallest(p);
     }
     p.send = send;
     this.pickHost();
+    this.resume();
     this.sendNames(p); // вошёл посреди игры или вернулся после обрыва
     this.broadcast();
     return p;
@@ -118,6 +128,7 @@ export class Room {
     p.heldUntil = dropped ? Date.now() + this.holdMs : 0;
     if (dropped) setTimeout(() => {
       if (this.closed) return;
+      this.campaign?.check();
       this.checkReady();
       this.checkAnswers();
     }, this.holdMs + 10);
@@ -125,6 +136,7 @@ export class Room {
     this.pickHost();
     this.checkReady();
     this.checkAnswers();
+    this.campaign?.check();
     this.broadcast();
   }
 
@@ -143,6 +155,7 @@ export class Room {
 
   /** Кто отвечает: в дуэли только те, у кого остались сердечки. Выбывшие и вошедшие посреди неё смотрят. */
   plays(p) {
+    if (this.campaign) return this.campaign.answers(p.id);
     return !this.fighters || p.hearts > 0;
   }
 
@@ -162,7 +175,7 @@ export class Room {
   snapshot() {
     const { code, settings, n, history, names, hostId } = this;
     const pack = (r) => r && { ...r, ready: [], answers: [...r.answers], misses: [...r.misses] };
-    const preparing = this.phase === 'loading' && !this.round;
+    const preparing = this.phase === 'loading' && !this.round && !this.campaign;
     const phase = preparing ? 'lobby' : this.phase;
     return {
       code, settings, n, history, names, hostId, phase,
@@ -170,7 +183,9 @@ export class Room {
       used: [...this.used],
       fighters: preparing ? null : this.fighters?.map((p) => p.id) ?? null,
       round: pack(this.round),
-      queue: ['loading', 'play', 'reveal'].includes(phase) ? this.queue.map(pack) : [],
+      campaign: this.campaign?.data ?? null,
+      spares: this.campaign ? this.spares.map(pack) : [],
+      queue: this.campaign || ['loading', 'play', 'reveal'].includes(phase) ? this.queue.map(pack) : [],
       players: phase === 'lobby' ? [] : [...this.players.values()].map(({ send, games, heldUntil, ...p }) => ({ ...p, here: Boolean(send) || heldUntil > Date.now() })),
     };
   }
@@ -186,12 +201,28 @@ export class Room {
     }
     room.fighters = snap.fighters?.map((id) => room.players.get(id)) ?? null;
     if (room.round && !isRivalry(settings.mode)) room.learnSeries([room.round, ...room.queue].map((r) => r.answer));
+    if (snap.campaign) {
+      room.campaign = Campaign.restore(room, snap.campaign, room.fieldTimes);
+      room.spares = snap.spares.map(unpack);
+    }
     if (phase === 'reveal') room.after(room.revealMs, () => room.nextRound());
+    else if (room.campaign && !room.round && phase !== 'final') { // шаг на поле начнётся заново, когда все вернутся
+      room.phase = 'loading';
+      room.returning = true;
+      room.after(HOST_BACK_MS, () => room.nextRound());
+    }
     else if (room.round) {
       room.phase = 'loading';
       room.after(HOST_BACK_MS, () => room.play());
     }
     return room;
+  }
+
+  /** Все, кто был в партии «Захвата», вернулись после обновления страницы ведущего. */
+  resume() {
+    if (!this.returning || !this.awaited().every((p) => p.send)) return;
+    this.returning = false;
+    this.after(500, () => this.nextRound());
   }
 
   // ---------- команды ----------
@@ -209,7 +240,7 @@ export class Room {
         break;
       case 'settings':
         if (!host || this.phase !== 'lobby') return;
-        if (MODES.includes(msg.mode) && !(this.solo && !SOLO_MODES.includes(msg.mode))) this.settings.mode = msg.mode;
+        if (MODES.includes(msg.mode) && !(this.solo && !SOLO_MODES.includes(msg.mode))) this.setMode(msg.mode);
         if (SOURCES.includes(msg.source)) this.settings.source = msg.source;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
@@ -217,12 +248,23 @@ export class Room {
           this.settings.calm = msg.pace === 'calm';
           this.settings.endless = msg.pace !== 'rounds'; // без таймера играют тоже до трёх потерь
         }
+        if ((msg.teams === 0 || TEAMS[msg.teams]) && msg.teams !== this.settings.teams) this.deal(msg.teams);
         if (ARTS.includes(msg.art)) this.settings.art = msg.art;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
         this.notice = null;
         break;
+      case 'team': { // ведущий переводит любого, остальные только себя
+        const q = [...this.players.values()].find((x) => x.publicId === msg.id);
+        if (!q || !(host || q === p) || this.phase !== 'lobby' || !this.settings.teams) return;
+        q.team = (q.team + 1) % this.settings.teams;
+        this.notice = null;
+        break;
+      }
+      case 'tap':
+        this.campaign?.tap(p, msg.key);
+        return;
       case 'start':
         if (host && ['lobby', 'final'].includes(this.phase)) this.start();
         return;
@@ -247,7 +289,117 @@ export class Room {
     this.broadcast();
   }
 
+  // ---------- «Захват» ----------
+
+  /** Секунды в «Захвате» свои. После него возвращаются прежние. */
+  setMode(mode) {
+    const { settings } = this;
+    if (mode === FIELD && settings.mode !== FIELD) {
+      this.usualSeconds = settings.seconds;
+      settings.seconds = FIELD_SECONDS;
+    } else if (mode !== FIELD && settings.mode === FIELD) settings.seconds = this.usualSeconds ?? 30;
+    settings.mode = mode;
+  }
+
+  /** Раздаёт игроков по командам поровну. */
+  deal(teams) {
+    this.settings.teams = teams;
+    [...this.players.values()].forEach((p, i) => (p.team = teams ? i % teams : null));
+  }
+
+  toSmallest(p) {
+    const { teams } = this.settings;
+    const size = (n) => this.online().filter((q) => q !== p && q.team === n).length;
+    p.team = teams ? [...Array(teams).keys()].sort((a, b) => size(a) - size(b) || a - b)[0] : null;
+  }
+
+  inTeams() {
+    return this.settings.mode === FIELD && this.settings.teams > 0;
+  }
+
+  /** Почему поле ещё не начать, или null. */
+  fieldProblem() {
+    const { teams } = this.settings;
+    const online = this.online();
+    if (online.length < (TEAMS[teams] ?? 2)) return { key: 'needPlayers', n: TEAMS[teams] ?? 2 };
+    if (!teams) return null;
+    const sizes = [...Array(teams).keys()].map((n) => online.filter((p) => p.team === n).length);
+    return Math.max(...sizes) - Math.min(...sizes) > 1 ? { key: 'unevenTeams' } : null;
+  }
+
+  /** Вопросы на всю партию: за ход по игре из библиотеки каждого. У кого своих игр мало, за того вопрос из готового списка. */
+  async prepareField(pool, bank, famous) {
+    const seats = this.online();
+    const problem = this.fieldProblem();
+    if (problem) return problem;
+    const turns = turnsFor(seats.length);
+    const own = this.settings.source === 'ours';
+    const common = own ? new Map(bank.map((g) => [g.id, { id: g.id, name: g.name, owners: pool.get(g.id)?.owners ?? [] }])) : pool;
+    const chosen = [];
+    const pick = async (from, count) => {
+      const taken = new Set(chosen.map((g) => plainName(g.name)));
+      const free = () => new Map([...from].filter(([, g]) => !taken.has(plainName(g.name))));
+      let found = await this.choose(free(), famous, count);
+      if (found.length < count) { // остальное уже показывали в прошлых партиях
+        for (const id of from.keys()) this.used.delete(id);
+        for (const g of found) taken.add(plainName(g.name));
+        found = [...found, ...await this.choose(free(), famous, count - found.length)];
+      }
+      chosen.push(...found);
+      return found;
+    };
+    const lists = [];
+    for (const p of seats) {
+      const mine = own ? await pick(new Map([...pool].filter(([, g]) => g.owners.some((o) => o.id === p.id))), turns) : [];
+      lists.push([...mine, ...await pick(common, turns - mine.length)]);
+    }
+    if (lists.some((list) => list.length < turns)) return { key: 'noPictures' };
+    this.moreSpares = async () => this.spares.push(...await this.fieldRounds(await pick(common, SPARES)));
+    this.spares = [];
+    await this.moreSpares();
+    const rounds = await Promise.all(lists.map((list) => this.fieldRounds(shuffle(list))));
+    this.queue = Array.from({ length: turns }, (_, i) => shuffle(rounds.map((list) => list[i]))).flat();
+    this.names = nameList([...chosen, ...bank, ...pool.values()]);
+    this.series = new Map();
+    this.learnSeries(chosen);
+    const teams = this.inTeams() ? Object.fromEntries(seats.map((p) => [p.id, p.team])) : null;
+    this.campaign = new Campaign(this, { seats: seats.map((p) => p.id), shuffle, teams }, this.fieldTimes);
+    this.campaign.settle();
+    return null;
+  }
+
+  /** Вопросы разных видов вперемешку. Ачивки спрашиваем, только если они у игры есть и не выдают название. */
+  async fieldRounds(games) {
+    const awards = await this.details.awards(games.filter((g) => g.id > 0).map((g) => g.id)).catch(() => new Map());
+    return games.map((g) => {
+      const clues = cluesOf(awards, g);
+      const kinds = clues.length < CLUES ? PICTURES : SOLO_MODES;
+      const kind = kinds[randomInt(kinds.length)];
+      const round = kind === 'clues' ? this.cluesRound({ ...g, clues: shuffle(clues).slice(0, CLUES) })
+        : this.makeRound(g, kind === 'pixels' ? g.cover : g.shots[randomInt(g.shots.length)], { cover: kind === 'pixels' });
+      return { ...round, kind };
+    });
+  }
+
+  /** Дополнительный вопрос не должен помогать никому из бьющихся: игра есть у всех них или ни у кого. */
+  async takeSpare(ids) {
+    const { gameId } = this;
+    if (this.spares.length < 3) await this.moreSpares?.().catch((e) => console.warn('spares', e));
+    if (gameId !== this.gameId) return null;
+    const having = (r) => ids.filter((id) => this.players.get(id)?.games.has(r.answer.id)).length;
+    const fair = this.spares.findIndex((r) => [0, ids.length].includes(having(r)));
+    return this.spares.splice(Math.max(0, fair), 1)[0] ?? null;
+  }
+
+  finish(notice = null) {
+    if (notice) this.notice = notice;
+    this.phase = 'final';
+    this.round = null;
+    this.broadcast();
+  }
+
   toLobby(notice = null) {
+    this.campaign = null;
     this.gameId++;
     clearTimeout(this.timer);
     this.phase = 'lobby';
@@ -269,7 +421,9 @@ export class Room {
     this.history = [];
     this.names = [];
     this.notice = null;
-    const { duel, endless } = this.settings;
+    this.campaign = null;
+    const { endless } = this.settings;
+    const duel = this.settings.duel && this.settings.mode !== FIELD;
     const hearts = endless ? ENDLESS_HEARTS : this.settings.hearts;
     this.fighters = duel || endless ? this.online() : null;
     for (const p of this.players.values()) Object.assign(p, { score: 0, gained: 0, stats: newStats(), hearts: this.fighters?.includes(p) ? hearts : null, hurt: false, outAt: Infinity, spared: 0 });
@@ -294,7 +448,8 @@ export class Room {
 
   /** Собирает раунды на всю игру. Возвращает причину, если играть не во что. */
   async prepare() {
-    const { mode, source, duel, endless } = this.settings;
+    const { mode, source, endless } = this.settings;
+    const duel = this.fighters && !endless;
     const rounds = this.fighters ? duelRounds(this.settings.hearts) : this.settings.rounds;
     if (duel && this.fighters.length < 2) return { key: 'needRival' };
     // Готовые описания: их названия попадают и в подсказки, чтобы маленькая библиотека не выдавала ответ.
@@ -311,6 +466,10 @@ export class Room {
       }
     } else for (const { id, name } of bank) pool.set(id, { id, name, owners: [] });
 
+    if (mode === FIELD) {
+      this.bank = new Map(bank.map((g) => [g.id, g]));
+      return this.prepareField(pool, bank, new Set(bank.slice(0, FAMOUS).map((g) => g.id)));
+    }
     if (rivalry && this.contenders.length < MIN_OWNERS) return { key: 'needOwners', n: MIN_OWNERS };
     if (rivalry) for (const [id, g] of pool) if (!g.owners.some((o) => o.minutes)) pool.delete(id);
     if (mode === 'clues') for (const id of pool.keys()) if (id < 0) pool.delete(id); // у игр не из Steam ачивок нет
@@ -368,7 +527,7 @@ export class Room {
       const batch = await this.take(pool, famous, Math.ceil((count - chosen.length) * 1.5), [...ahead, ...chosen]);
       const awards = await this.details.awards(batch.map((g) => g.id));
       for (const g of batch) {
-        const clues = (awards.get(g.id) ?? []).filter(([, texts]) => !texts.flat().some((text) => givesAway(text, g.name)));
+        const clues = cluesOf(awards, g);
         if (clues.length < needed || chosen.some((c) => c.id === g.id)) continue;
         if (chosen.length < count) chosen.push({ ...g, clues: shuffle(clues).slice(0, needed) });
         else this.used.delete(g.id); // пригодится в следующей игре
@@ -499,6 +658,11 @@ export class Room {
 
   async nextRound() {
     clearTimeout(this.timer);
+    this.returning = false;
+    if (this.campaign) {
+      await this.nextFieldRound();
+      return;
+    }
     const { duel, endless, rounds } = this.settings;
     const over = endless ? !this.alive().length : duel ? this.alive().length < 2 || this.n >= duelRounds(this.settings.hearts) : this.n >= rounds;
     if (endless && !over && this.queue.length < LOW) {
@@ -515,11 +679,26 @@ export class Room {
     this.round = over ? null : this.queue.shift() ?? null;
     if (!this.round) {
       if (!over && !duel) this.notice = { key: 'shortGame' };
-      this.phase = 'final';
-      this.round = null;
-      this.broadcast();
+      this.finish();
       return;
     }
+    this.open();
+  }
+
+  /** «Захват»: шаг на поле или следующий вопрос. */
+  async nextFieldRound() {
+    const { campaign, gameId } = this;
+    if (campaign.advance()) return;
+    const round = campaign.isExtra ? await this.takeSpare(campaign.fighters()) : this.queue.shift();
+    if (gameId !== this.gameId) return;
+    if (round) {
+      this.round = round;
+      this.open();
+    } else if (campaign.isExtra) campaign.giveUp();
+    else this.finish({ key: 'shortGame' });
+  }
+
+  open() {
     this.phase = 'loading';
     this.n++;
     this.broadcast();
@@ -619,12 +798,16 @@ export class Room {
     const { answers, misses, answer } = this.round;
     for (const [id, list] of misses) if (!answers.has(id)) answers.set(id, list.at(-1)); // время вышло раньше попыток
     const before = this.places();
-    for (const p of this.players.values()) if (this.plays(p)) this.settle(p, answers.get(p.id));
+    for (const p of this.players.values()) {
+      if (this.plays(p)) this.settle(p, answers.get(p.id));
+      else p.gained = p.base = 0;
+    }
+    this.campaign?.scored(new Set([...answers].filter(([, a]) => a.right).map(([id]) => id)));
     if (this.fighters) this.strike(answers);
     const after = this.places();
     for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
     this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
-    if (!this.settings.calm) this.after(this.revealMs, () => this.nextRound()); // без таймера дальше ведёт сам игрок
+    if (!this.settings.calm) this.after(this.campaign ? Math.min(this.revealMs, FIELD_REVEAL) : this.revealMs, () => this.nextRound()); // без таймера дальше ведёт сам игрок
     this.broadcast();
   }
 
@@ -648,6 +831,7 @@ export class Room {
     p.base = a?.points ?? 0;
     p.multiplier = multiplier(s.streak);
     p.gained = Math.round(p.base * p.multiplier);
+    if (this.campaign) p.gained = 0; // там очки даёт земля
     p.score += p.gained;
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
     s.marks.push(a?.right ? 'right' : (a?.said ?? null) !== null ? 'wrong' : 'none');
@@ -659,6 +843,7 @@ export class Room {
   }
 
   places() {
+    if (this.campaign) return this.campaign.places();
     const all = [...this.players.values()];
     // В дуэли место решают сердечки, у выбывших порядок вылета, потом очки.
     const above = (a, b) => (this.fighters && ((a.hearts ?? -1) - (b.hearts ?? -1) || (a.hearts === 0 && a.outAt - b.outAt))) || a.score - b.score;
@@ -672,6 +857,7 @@ export class Room {
     const open = this.phase === 'reveal';
     const places = this.places();
     const rivalry = isRivalry(this.settings.mode);
+    const inTeams = this.inTeams();
     return {
       type: 'state',
       code: this.code,
@@ -685,7 +871,8 @@ export class Room {
       players: [...this.players.values()].map((q) => ({
         id: q.publicId,
         name: q.name,
-        color: q.color,
+        color: inTeams ? q.team : q.color, // в командной игре цвет общий
+        team: inTeams ? q.team : null,
         place: places.get(q.id),
         host: q.id === this.hostId,
         online: Boolean(q.send),
@@ -698,7 +885,7 @@ export class Room {
         gained: open ? q.gained : null,
         base: open ? q.base : null,
         multiplier: open ? q.multiplier : null,
-        next: multiplier(q.stats.streak + 1), // множитель следующего верного ответа
+        next: this.campaign ? 1 : multiplier(q.stats.streak + 1), // множитель следующего верного ответа
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
         said: open && !rivalry ? [...new Set([...(r.misses.get(q.id) ?? []), r.answers.get(q.id)].map((a) => a?.said).filter(Boolean))] : [], // все попытки, последняя решающая
         stats: {
@@ -712,7 +899,8 @@ export class Room {
       })),
       round: r && {
         image: r.image,
-        kind: this.settings.mode,
+        kind: r.kind ?? this.settings.mode,
+        letters: this.campaign && this.phase === 'play' ? opening(r.answer.title, this.campaign.letters(p.id)) : '', // что подсказал маяк
         focus: r.focus,
         clues: r.clues,
         cover: r.cover,
@@ -733,6 +921,7 @@ export class Room {
         owners: open && !rivalry ? r.owners : null,
         picks: open && r.options ? r.options.map((_, i) => [...r.answers].filter(([, a]) => a.said === i).map(([id]) => this.players.get(id)?.publicId)) : null,
       },
+      field: this.campaign?.view(p) ?? null,
       history: this.phase === 'final' ? this.history : null,
     };
   }
@@ -741,6 +930,12 @@ export class Room {
     for (const p of this.online()) p.send(this.view(p));
   }
 }
+
+/** Понятные ачивки игры, которые не выдают её название. */
+const cluesOf = (awards, game) => (awards.get(game.id) ?? []).filter(([, texts]) => !texts.flat().some((text) => givesAway(text, game.name)));
+
+/** Начало названия, в котором count букв или цифр. */
+const opening = (title, count) => (count ? title.match(new RegExp(`^(?:[^\\p{L}\\p{N}]*[\\p{L}\\p{N}]){1,${count}}`, 'u'))?.[0] ?? '' : '');
 
 /** Названия для подсказок: без переизданий и по алфавиту, чтобы порядок не выдавал ответы. */
 function nameList(games) {
