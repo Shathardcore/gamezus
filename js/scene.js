@@ -49,7 +49,7 @@ function backdrop(w, h) {
   }
   const moonX = Math.round(w * 0.86);
   const moonY = Math.round(h * 0.3);
-  const moonlit = w >= 200; // на телефоне это место занимает логотип
+  const moonlit = w >= 200 && innerHeight > 500; // на телефоне это место занимает логотип
   if (moonlit) {
     for (let y = -8; y <= 8; y++) for (let x = -8; x <= 8; x++) if (x * x + y * y <= 66) box(x + y > 5 ? '#d3b99c' : '#f3e3bd', moonX + x, moonY + y, 1, 1);
     box('#d3b99c', moonX - 4, moonY - 3, 3, 2);

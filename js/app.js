@@ -278,6 +278,7 @@ function cover(...content) {
     backdrop,
     el('header.masthead', el('div.strip', el('span', t('issue')), langSwitch()), el('h1', logo())),
     el('section.sheet', el('p.lead', t('lead')), content));
+  fit();
 }
 
 // Установка приложением: новый Chrome умеет navigator.install, другие браузеры присылают событие, на iPhone это делают через меню «Поделиться».
@@ -495,6 +496,7 @@ function render() {
     if (!['play', 'reveal'].includes(state.phase)) scrollTo(0, 0);
   }
   ({ lobby, loading, play: round, reveal: round, final })[state.phase](fresh);
+  if (fresh) fit();
 }
 
 async function copyInvite() {
@@ -531,6 +533,7 @@ function lobby(fresh) {
           el('h2', t('mode')),
           el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
             el(`button.mode.${id}`, { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, drawing('i', modeIcon(id)), el('b'), el('span')))),
+          el('p.about', { 'aria-hidden': 'true' }), // на телефоне описание одно, у выбранного режима
           // Строк всегда поровну и одной высоты: что ни выбери, ничего не сдвигается.
           el('div.picks-list',
             settingRow('hard', t('difficulty'), segment('hard', [false, true], (hard) => t(hard ? 'hardAbout' : 'normal'))),
@@ -567,6 +570,7 @@ function lobby(fresh) {
   show('[data-set=seconds]', !isCalm());
   show('[data-set=art]', arty);
   show('[data-clues]', isCalm() && !arty);
+  $('.setup > .about').textContent = t(aboutText(state.settings.mode));
   if (state.solo) {
     show('[data-lives]', isEndless());
     for (const p of app.querySelectorAll('[data-about]')) p.classList.toggle('on', p.dataset.about === pace());
@@ -634,7 +638,50 @@ app.addEventListener('focusin', (e) => {
   app.classList.add('typing');
   scrollTo(0, 0);
 });
-app.addEventListener('focusout', () => app.classList.remove('typing'));
+app.addEventListener('focusout', () => {
+  if (!app.classList.contains('typing')) return;
+  app.classList.remove('typing');
+  requestAnimationFrame(fit); // сейчас экран может быть на полпути к следующему
+});
+
+// ---------- всё на одном экране ----------
+
+const MIN_REM = 9; // мельче не читается, тогда уж пусть прокручивается
+let screenKey = '';
+let gameRem = Infinity; // за партию размер только уменьшается: раунды не должны прыгать
+
+/** Вёрстка в rem и сама растёт с окном. Если экран всё равно не помещается, уменьшаем его целиком, чтобы не прокручивать. */
+function fit() {
+  if (app.classList.contains('typing')) return;
+  const root = document.documentElement;
+  const key = `${innerWidth}x${innerHeight}`;
+  const inRound = /on-(loading|play|reveal)/.test(app.className);
+  if (!inRound || key !== screenKey) gameRem = Infinity;
+  screenKey = key;
+  const fits = (size) => {
+    root.style.fontSize = size ? `${size}px` : '';
+    const inside = [...app.querySelectorAll('.main, .photo, .results')]; // тут лишнее вылезает на соседей, а не вниз страницы
+    return root.scrollHeight <= root.clientHeight && inside.every((box) => box.scrollHeight <= box.clientHeight + 1);
+  };
+  fits(0);
+  const full = parseFloat(getComputedStyle(root).fontSize);
+  if (gameRem >= full && fits(0)) return;
+  let high = Math.min(full, gameRem);
+  if (!fits(high)) {
+    let low = MIN_REM;
+    while (high - low > 0.1) {
+      const middle = (low + high) / 2;
+      if (fits(middle)) low = middle;
+      else high = middle;
+    }
+    high = low;
+    fits(high);
+  }
+  if (inRound) gameRem = high;
+}
+new ResizeObserver(fit).observe(app);
+addEventListener('resize', fit);
+document.fonts?.ready.then(fit);
 
 // ---------- картинка раунда ----------
 
