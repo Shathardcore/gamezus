@@ -662,3 +662,13 @@ test('таблица рекордов: доски сливаются, фото �
   assert.deepEqual((await ask('top', { game, boards })).rows.map((r) => [r.score, r.photo]), [[900, null], [750, null]]);
   for (const bad of [[], ['x'], 'liked:5:20', Array(101).fill('liked:5:20')]) assert.equal((await ask('top', { game, boards: bad })).status, 400);
 });
+
+test('таблица рекордов: в Guezus тринадцать котят, в Gamezus двенадцать монстриков', async () => {
+  const ask = recordsApi();
+  const shown = async (game, board, avatar) => {
+    await ask('save', { game, key: keyOf('e'), name: 'Я', avatar, records: [{ board, score: 100 }] });
+    return (await ask('top', { game, board })).rows[0].avatar;
+  };
+  assert.deepEqual([await shown('guezus', 'liked:5:20', 12), await shown('guezus', 'liked:5:20', 13)], [12, null]);
+  assert.deepEqual([await shown('gamezus', 'shot:hits::5:30', 11), await shown('gamezus', 'shot:hits::5:30', 12)], [11, null]);
+});

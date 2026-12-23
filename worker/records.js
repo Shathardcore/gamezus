@@ -4,15 +4,15 @@ export const GAMES = {
   gamezus: {
     // режим : игры : хард : без таймера и картинки, либо раунды и секунды
     board: /^(shot|zoom|pixels|clues):(ours|hits|world):(hard)?:(calm:(mix|shots|covers)?|(5|10|15|20|endless):(15|30|45))$/,
-    avatar: (raw) => isSprite(raw) || (typeof raw === 'string' && raw.length < 200 && /^https:\/\/avatars\.([\w-]+\.)?steamstatic\.com\/[\w./-]+$/.test(raw)),
+    avatar: (raw) => isSprite(raw, 12) || (typeof raw === 'string' && raw.length < 200 && /^https:\/\/avatars\.([\w-]+\.)?steamstatic\.com\/[\w./-]+$/.test(raw)),
   },
   guezus: {
     board: /^((liked|similar|notes|artists|backwards|cover)(-hard|-typed)?|typed|popular|voice):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/,
-    avatar: (raw) => isSprite(raw),
+    avatar: (raw) => isSprite(raw, 13),
     photo: (raw) => typeof raw === 'string' && /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,80}$/.test(raw),
   },
 };
-const isSprite = (raw) => Number.isInteger(raw) && raw >= 0 && raw < 12;
+const isSprite = (raw, count) => Number.isInteger(raw) && raw >= 0 && raw < count;
 
 const POINTS = [100, 130, 160, 200]; // самое большее за верный ответ подряд, дальше всегда по 200
 const OPEN_ROUNDS = 100; // бесконечная игра без числа раундов: так приходят рекорды, набранные до таблицы
