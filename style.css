@@ -154,6 +154,7 @@ dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - var(--
 .tops .who { flex: 1; }
 .tops small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tops b { font: 400 .95rem/1 var(--head); }
+.hardmark { flex: none; padding: .125rem .375rem; background: var(--lifted); font-size: .8rem; }
 .tops .me { background: var(--raised); }
 .tops.own { overflow: hidden; padding-top: .5rem; }
 .tops[hidden] { display: none; }
@@ -165,12 +166,11 @@ dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - var(--
   .tops .place { width: 1.625rem; font-size: .75rem; }
   .tops small { font-size: .8rem; }
   .topbar .seg button { font-size: .8rem; }
-  .topbar .seg:has(> :nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .top > .row:last-child .btn { padding-inline: .5rem; font-size: .65rem; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   dialog.top { width: min(56rem, 100vw - 1.5rem); height: calc(100dvh - 1rem); padding: .75rem 1rem; gap: .5rem; }
   .top > .row:last-child { flex-wrap: nowrap; }
-  .topbar .seg:has(> :nth-child(5)) { display: flex; }
   .topbar { grid-template-columns: 1fr auto; align-items: center; gap: 1rem; }
   .topbar .seg button { min-height: 2.25rem; font-size: .8rem; }
   .top .row > .btn { min-height: 2.25rem; }
@@ -706,7 +706,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .people li { min-height: 2rem; gap: .375rem; border: 0; font-size: .8rem; }
   .people .ava { width: 2rem; height: 2rem; font-size: .75rem; }
   .people small, .people .empty { display: none; }
-  .people:not(:has(.ava)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .people:not(:has(.ava)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .on-lobby .people li:not(:has(.ava)) { display: grid; gap: 0; line-height: 1.2; }
 }
 @media (max-height: 500px) and (orientation: landscape), (min-width: 641px) and (max-width: 900px) and (max-height: 640px) {

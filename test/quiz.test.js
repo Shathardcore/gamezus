@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { FIELD, isRivalry, MODES, Room, SOLO_MODES, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
-import { boardsOf, createRecords, tableOf, TABLES } from '../js/records.js';
+import { boardsOf, createRecords, tableOf, TABLES, withBonus } from '../js/records.js';
 import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
 import { loggedInId, loginUrl } from '../js/steam.js';
 import worker from '../worker/index.js';
@@ -868,11 +868,23 @@ test('«Захват» командами: раздача, смена коман
   assert.equal((await a.until((m) => m.notice)).notice.key, 'needPlayers');
 });
 
-test('рекорды: в зачёт 10 раундов по 30 секунд, «На вылет» и «Без таймера» общие', () => {
-  assert.deepEqual(['shot:ours::10:30', 'zoom:hits:hard:10:30', 'shot:hits::5:30', 'shot:hits::10:15', 'clues:world::endless:30', 'zoom:hits::endless:45', 'shot:hits::calm:mix', 'clues:ours::calm:'].map(tableOf),
-    ['shot', 'zoom', null, null, 'endless', null, 'calm', 'calm']);
-  assert.deepEqual(TABLES, ['shot', 'zoom', 'pixels', 'clues', 'endless', 'calm']);
-  assert.deepEqual(TABLES.map((id) => boardsOf(id).length), [6, 6, 6, 6, 24, 60]);
+test('рекорды: в зачёт «На вылет» по 30 секунд, таблица у каждого режима, «Хард» умножает на 1,2', () => {
+  assert.deepEqual(['shot:ours::endless:30', 'zoom:hits:hard:endless:30', 'clues:world::endless:30', 'zoom:hits::endless:45', 'shot:ours::10:30', 'shot:hits::calm:mix'].map(tableOf),
+    ['shot', 'zoom', 'clues', null, null, null]);
+  assert.deepEqual(TABLES, ['shot', 'zoom', 'pixels', 'clues']);
+  for (const id of TABLES) assert.deepEqual(boardsOf(id).map(tableOf), Array(6).fill(id));
+  assert.deepEqual([withBonus('shot:hits:hard:endless:30', 501), withBonus('shot:hits::endless:30', 501), withBonus('shot:hits:hard:10:30', 501)], [601, 501, 501]);
+});
+
+test('рекорды: в Gamezus сервер считает «Хард» с множителем, в том числе для места', async () => {
+  const ask = recordsApi();
+  const boards = boardsOf('shot');
+  const save = (key, records) => ask('save', { game: 'gamezus', key, name: key[0], avatar: 1, records });
+  await save(keyOf('a'), [{ board: 'shot:hits::endless:30', score: 550, rounds: 9 }]);
+  await save(keyOf('b'), [{ board: 'shot:hits:hard:endless:30', score: 501, rounds: 9 }, { board: 'shot:ours::endless:30', score: 560, rounds: 9 }]);
+  const { rows, me } = await ask('top', { game: 'gamezus', key: keyOf('a'), boards });
+  assert.deepEqual(rows.map((r) => [r.name, r.score, r.board]), [['b', 601, 'shot:hits:hard:endless:30'], ['a', 550, 'shot:hits::endless:30']]);
+  assert.equal(me.place, 2);
 });
 
 test('рекорды: участие по умолчанию, но не раньше предупреждения', async (t) => {
@@ -885,7 +897,7 @@ test('рекорды: участие по умолчанию, но не рань
     const store = { get: (k) => data[k] ?? null, set: (k, v) => (data[k] = v) };
     return createRecords(store, () => 'a'.repeat(32));
   };
-  const records2 = { 'shot:ours::10:30': 500, 'shot:ours::5:30': 300 };
+  const records2 = { 'shot:ours::endless:30': 500, 'shot:ours::5:30': 300 };
   const card = { name: 'Игрок 1234', avatar: 2 };
   const fresh = make({ records2 });
   await fresh.sync(card);
@@ -893,7 +905,7 @@ test('рекорды: участие по умолчанию, но не рань
   fresh.seen();
   await fresh.sync(card);
   await fresh.sync(card); // второй раз слать нечего
-  assert.deepEqual(sent.map(([path, b]) => [path, b.name, b.records.map((x) => x.board)]), [['save', 'Игрок 1234', ['shot:ours::10:30']]]);
+  assert.deepEqual(sent.map(([path, b]) => [path, b.name, b.records.map((x) => x.board)]), [['save', 'Игрок 1234', ['shot:ours::endless:30']]]);
   await fresh.leave();
   await fresh.sync({ ...card, name: 'Другой' });
   assert.deepEqual([sent.length, sent[1][0], fresh.joined()], [2, 'forget', false]);

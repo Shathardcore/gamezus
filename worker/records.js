@@ -25,7 +25,9 @@ const MAX_BOARDS = 100; // столько досок можно слить в о
 const KEPT = 1000; // строк на доску
 const PER_MINUTE = 60;
 
-const bonus = (board) => (/^\w+-typed:/.test(board) ? 6 / 5 : 1); // в Guezus ответ «По памяти» приносит в 1,2 раза больше
+const bonus = (board) => (/^\w+-typed:/.test(board) ? 6 / 5 : 1); // в Guezus ответ «По памяти» приносит в 1,2 раза больше, браузер присылает уже умноженное
+/** В Gamezus «Хард» умножает счёт «На вылет». Хранятся обычные очки, поэтому множитель получили и рекорды, набранные до него. */
+const withBonus = (board, score) => (/^\w+:\w+:hard:endless:/.test(board) ? Math.round((score * 6) / 5) : score);
 
 export const maxScore = (rounds) => POINTS.slice(0, rounds).reduce((a, b) => a + b, 0) + Math.max(0, rounds - POINTS.length) * POINTS.at(-1);
 
@@ -99,6 +101,8 @@ export class Records {
     const seen = new Set();
     const list = this.sql.exec(`SELECT player, name, avatar, photo, score, board FROM scores JOIN players ON id = player
       WHERE game = ? AND board IN (SELECT value FROM json_each(?)) ORDER BY score DESC, at`, game, JSON.stringify(wanted)).toArray()
+      .map((r) => ({ ...r, score: withBonus(r.board, r.score) }))
+      .sort((a, b) => b.score - a.score)
       .filter((r) => !seen.has(r.player) && seen.add(r.player))
       .map((r, i) => ({ place: i + 1, name: r.name, avatar: JSON.parse(r.avatar), photo: r.photo, score: r.score, board: r.board, me: r.player === player }));
     const { me: _, ...mine } = list.find((r) => r.me) ?? {};

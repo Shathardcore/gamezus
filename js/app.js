@@ -4,7 +4,7 @@ import { makeIndex, suggest } from './names.js';
 import { buzz, initFeel, sounds } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { guest, host, solo, VERSION } from './net.js';
-import { createRecords, RULE, tableOf, TABLES } from './records.js';
+import { createRecords, HARD_BONUS, RULE, tableOf, TABLES, withBonus } from './records.js';
 import { createScene } from './scene.js';
 import { SPRITE_COUNT, heartOutline, heartSvg, logoSvg, modeIcon, spriteSvg, stateSvg } from './sprites.js';
 import { SteamError, connected, fetchLibrary, loggedInId, loginUrl } from './steam.js';
@@ -617,10 +617,9 @@ function lobby(fresh) {
     const isShared = Boolean(table) && online.joined() && connected();
     if (isShared) online.seen();
     $('[data-wait]').hidden = false;
-    $('[data-wait]').replaceChildren(same(table ? (!isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop') : isEndless() ? 'needSeconds' : 'needRounds', RULE));
+    $('[data-wait]').replaceChildren(same(!table ? 'notCounted' : !isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop', RULE));
     $('[data-wait]').classList.toggle('counted', Boolean(table));
-    const own = TABLES.filter(bestIn);
-    $('[data-people]').replaceChildren(...own.map((id) => el('li', el('span.who', same(id)), el('b', String(bestIn(id))))), own.length ? '' : el('li', el('span.who', same('notYet'))));
+    $('[data-people]').replaceChildren(...TABLES.map((id) => el('li', el('span.who', same(id)), el('b', bestIn(id) ? String(bestIn(id)) : t('none')))));
     return;
   }
   const seats = MAX_PLAYERS - state.players.length;
@@ -641,7 +640,9 @@ function teamButton(p) {
 const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', ...(isCalm() ? ['calm', mode === 'clues' ? '' : state.settings.art] : [isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds])].join(':');
 /** Таблица, в которую пойдёт партия с нынешними настройками, или null. */
 const tableNow = () => tableOf(recordKey(state.settings.mode));
-const bestIn = (table) => Math.max(0, ...Object.entries(store.get('records2') ?? {}).filter(([board]) => tableOf(board) === table).map(([, score]) => score));
+const bestIn = (table) => Math.max(0, ...Object.entries(store.get('records2') ?? {}).filter(([board]) => tableOf(board) === table).map(([board, score]) => withBonus(board, score)));
+/** Счёт партии для рекорда: в зачётной на «Хард» он больше. */
+const total = (score) => withBonus(recordKey(state.settings.mode), score);
 const bestNow = () => (tableNow() ? bestIn(tableNow()) : 0);
 /** Запоминает счёт, если партия идёт в зачёт и он лучше прежнего с теми же настройками. */
 function saveRecord() {
@@ -674,20 +675,12 @@ function myCard() {
 }
 const syncRecords = () => (connected() ? online.sync(myCard()) : Promise.resolve());
 
-/** Настройки, которые в одной таблице бывают разными: «Зум, хард, Хиты Steam». */
-function boardDetails(board, table) {
-  const [mode, source, hard] = board.split(':');
-  return [!isMode(table) && t(table === 'calm' && mode === 'shot' ? 'tiles' : mode), hard && t('hard').toLowerCase(), source === 'ours' ? t('ownGames') : t(source)].filter(Boolean).join(', ');
-}
-const isMode = (table) => SOLO_MODES.includes(table);
-
-/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. Пустых вкладок нет. */
+/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. */
 function openTop() {
-  let table = (state?.solo && tableNow()) || (TABLES.includes(store.get('lastTable')) ? store.get('lastTable') : TABLES[0]);
-  let looking = true; // пока игрок сам не выбрал, пустую таблицу меняем на самую заполненную
+  let table = [state?.solo && state.settings.mode, store.get('lastTable')].find((id) => TABLES.includes(id)) ?? TABLES[0];
   let asked = 0;
   const tabs = el('div.seg', { role: 'group' });
-  const rule = el('p.rule');
+  const rule = el('p.rule', t('rule', { ...RULE, bonus: times(HARD_BONUS) }));
   const list = el('ol.tops');
   const mine = el('ol.tops.own', { hidden: true });
   const note = el('p.topnote', { role: 'status' });
@@ -702,41 +695,31 @@ function openTop() {
     showFoot();
     load(change);
   } });
-  const row = (r) => el(r.me ? 'li.me' : 'li', el('span.place', String(r.place)), avatar({ ...r, color: r.place % 8 }),
-    el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [r.me && t('you'), boardDetails(r.board, table)].filter(Boolean).join(', '))), el('b', String(r.score)));
+  const row = (r) => {
+    const [, source, hard] = r.board.split(':');
+    return el(r.me ? 'li.me' : 'li', el('span.place', String(r.place)), avatar({ ...r, color: r.place % 8 }),
+    el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [r.me && t('you'), t(source === 'ours' ? 'ownGames' : source)].filter(Boolean).join(', '))),
+      hard && el('span.hardmark', t('hard')), el('b', String(r.score)));
+  };
   const say = (text) => {
     note.textContent = text;
     note.hidden = !text;
   };
 
-  function drawTabs(filled) {
-    tabs.replaceChildren(...TABLES.filter((id) => id === table || filled.has(id)).map((id) => el('button', { type: 'button', 'data-value': id, 'aria-pressed': String(id === table), onclick: () => {
-      looking = false;
-      table = id;
-      drawTabs(filled);
-      tabs.querySelector('[aria-pressed=true]').focus();
-      load();
-    } }, t(id))));
-    rule.textContent = t(isMode(table) ? 'rule' : `${table}Rule`, RULE);
-  }
+  const drawTabs = () => tabs.replaceChildren(...TABLES.map((id) => el('button', { type: 'button', 'data-value': id, 'aria-pressed': String(id === table), onclick: () => {
+    table = id;
+    drawTabs();
+    tabs.querySelector('[aria-pressed=true]').focus();
+    load();
+  } }, t(id))));
 
   /** before: что закончить до запроса. Без него сначала уходят свои новые рекорды. */
   async function load(before) {
     const turn = ++asked;
     try {
       await (before ?? syncRecords().catch((e) => console.warn('records', e)));
-      const { rows, me, boards } = await online.top(table);
+      const { rows, me } = await online.top(table);
       if (turn !== asked) return; // уже выбрали другое
-      const filled = new Map();
-      for (const [board, n] of boards) if (tableOf(board)) filled.set(tableOf(board), (filled.get(tableOf(board)) ?? 0) + n);
-      if (looking && !rows.length && filled.size) {
-        looking = false;
-        [table] = [...filled].reduce((a, b) => (b[1] > a[1] ? b : a));
-        load();
-        return;
-      }
-      looking = false;
-      drawTabs(filled);
       list.replaceChildren(...rows.map(row));
       list.scrollTop = 0;
       mine.hidden = !me || me.place <= SEEN_ROWS;
@@ -772,7 +755,7 @@ function openTop() {
     el('div.row', about, el('div.row', steam, action)));
   say(t('loadingTop'));
   showFoot();
-  drawTabs(new Map());
+  drawTabs();
   document.body.append(box);
   box.showModal();
   load();
@@ -1261,7 +1244,8 @@ function scoreCard() {
     el('dl',
       el('div', el('dt', t('multiplier')), el('dd', times(me.next))),
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
-      el('div', el('dt', t('record')), el('dd', !tableNow() ? t('notCounted') : !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
+      tableNow() && isHard() && el('div', el('dt', t('hard')), el('dd', times(HARD_BONUS))),
+      tableNow() && el('div', el('dt', t('record')), el('dd', !best ? t('none') : total(me.score) > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
     el('button.btn.quiet.slim', { type: 'button', onclick: () => {
       keepEndless();
@@ -1308,7 +1292,8 @@ function final(fresh) {
   const again = el('div.row', el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')), el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode')));
   const notice = state.notice && el('p.notice', t(state.notice.key, state.notice));
   if (state.solo) {
-    const [{ score, stats }] = state.players;
+    const [{ score: raw, stats }] = state.players;
+    const score = total(raw);
     const table = tableNow();
     const best = bestNow();
     saveRecord();
@@ -1327,6 +1312,7 @@ function final(fresh) {
       el('h1', t('nPoints', { n: score })), note && el('p.lead', note), notice,
       el('div.scorecard', el('dl',
         fact(t('mode'), modeName()),
+        score !== raw && fact(t('hard'), `${raw} ${times(HARD_BONUS)}`),
         fact(t('guessed'), `${stats.right}/${stats.total}`),
         fact(t('bestStreak'), String(stats.best)),
         fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs)),

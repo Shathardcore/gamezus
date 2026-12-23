@@ -1,24 +1,25 @@
 // Рекорды игры одному: что идёт в зачёт и общая таблица. Хранит её посредник (worker/records.js).
 // Участвуют все, кто не убрал себя. Вместе с очками уходят имя и аватарка, в том числе из Steam, если игрок их не скрыл.
 import { API } from './config.js';
-import { ARTS, SOLO_MODES, SOURCES } from './game.js';
+import { SOLO_MODES, SOURCES } from './game.js';
 
 const GAME = 'gamezus';
 const MAX_RECORDS = 40; // больше за раз посредник не берёт
-export const RULE = { rounds: 10, seconds: 30 }; // партия, которая идёт в зачёт
+export const RULE = { seconds: 30 }; // в зачёт идёт «На вылет» с этим временем
+export const HARD_BONUS = 6 / 5;
 
-/** Таблица, куда идёт результат: режим, «endless» и «calm» (одни на все режимы) или null, если партия не в зачёт. Доска: режим:игры:хард:раунды:секунды. */
+/** Таблица, куда идёт результат: она у каждого режима своя. null, если партия не в зачёт. Доска: режим:игры:хард:раунды:секунды. */
 export function tableOf(board) {
-  const [mode, , , length, extra] = board.split(':');
-  if (length === 'calm') return 'calm';
-  if (extra !== String(RULE.seconds)) return null;
-  return length === 'endless' ? 'endless' : length === String(RULE.rounds) ? mode : null;
+  const [mode, , , length, seconds] = board.split(':');
+  return length === 'endless' && seconds === String(RULE.seconds) ? mode : null;
 }
-export const TABLES = [...SOLO_MODES, 'endless', 'calm'];
-const COUNTED = SOLO_MODES.flatMap((mode) => SOURCES.flatMap((source) => ['', 'hard'].flatMap((hard) =>
-  [`${RULE.rounds}:${RULE.seconds}`, `endless:${RULE.seconds}`, ...(mode === 'clues' ? [''] : ARTS).map((art) => `calm:${art}`)].map((length) => `${mode}:${source}:${hard}:${length}`))));
+export const TABLES = SOLO_MODES;
 /** Доски посредника, из которых складывается таблица. */
-export const boardsOf = (table) => COUNTED.filter((board) => tableOf(board) === table);
+export const boardsOf = (table) => SOURCES.flatMap((source) => ['', 'hard'].map((hard) => `${table}:${source}:${hard}:endless:${RULE.seconds}`));
+
+const isHardBoard = (board) => board.split(':')[2] === 'hard';
+/** Счёт в таблице. Хранятся и отправляются обычные очки, множитель за «Хард» посредник прибавляет так же (worker/records.js). */
+export const withBonus = (board, score) => (tableOf(board) && isHardBoard(board) ? Math.round(score * HARD_BONUS) : score);
 
 async function post(action, body) {
   // Без заголовка о JSON браузер не шлёт предварительный запрос.
