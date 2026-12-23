@@ -780,6 +780,8 @@ function avatar(p) {
   return face;
 }
 
+for (const [event, on] of [['pointerdown', true], ['keydown', false]]) addEventListener(event, () => document.documentElement.classList.toggle('pointing', on), true);
+
 // На телефоне клавиатура закрывает пол-экрана: пока открыт ввод, шапка прячется, а кадр ужимается под видимую часть.
 const fitKeyboard = () => document.documentElement.style.setProperty('--seen', `${Math.round(visualViewport.height)}px`);
 if (globalThis.visualViewport) {
