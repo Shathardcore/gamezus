@@ -1,5 +1,6 @@
 // Картина на главной: сумерки у озера, монстрики играют в приставку. Рисуется точками на маленьком холсте.
 
+import { NEW_YEAR } from './config.js';
 import { SPRITE_COUNT, sprite } from './sprites.js';
 
 const SKY = ['#262d42', '#2e3650', '#3a4260', '#4d4f70', '#6b607d', '#8f7584', '#b38d86'];
@@ -8,6 +9,11 @@ const TV = ['....k......k....', '.....k....k.....', '......k..k......', 'kkkkkkk
 const TV_INK = { k: '#1d2233', w: '#7c5f5c', r: '#d98b8f', y: '#e6c48c' };
 // Кадры на экране телевизора: небо, земля, герой.
 const SHOWS = [['#8db4d3', '#5d875f', '#d98b8f'], ['#b6a3d6', '#7a659f', '#e6c48c'], ['#e2a37a', '#96525f', '#9cc29a']];
+// Краски земли, леса и озера. snow есть только зимой: им присыпаны горы, ёлки и телевизор.
+const LAND = NEW_YEAR
+  ? { snow: '#dbe3f2', shade: '#a9b6d3', far: '#6d6f92', near: '#525c80', trees: '#3a4562', pine: '#2c394a', water: '#7288ab', ripple: ['#93a8c6', '#647a9e'], ground: '#a9b6d3', top: '#dbe3f2', speck: '#97a5c6', glow: '#eef2fa' }
+  : { far: '#5b5876', near: '#434a68', trees: '#333c55', pine: '#28323f', water: '#4d5677', ripple: ['#5f688a', '#424a69'], ground: '#3b5250', top: '#4f6b5f', speck: '#334746', glow: '#5d7a68' };
+const HAT = { rows: ['....rrrr....', '...rrrrrrr..', '..rrrrrrddr.', '..rrrrrr.dww', '..wwwwwww.ww'], paint: { r: '#c4505a', d: '#8c3444', w: '#f7f4ea' } };
 
 const wave = (x, seed) => Math.sin(x * 0.045 + seed) * 0.5 + Math.sin(x * 0.11 + seed * 2.7) * 0.3 + Math.sin(x * 0.27 + seed * 5.1) * 0.2;
 const chance = (n) => { // одно и то же число для одной и той же точки
@@ -24,11 +30,31 @@ function stamp(pen, { rows, paint }, x, y) {
 }
 
 function pine(pen, x, base, height, color) {
-  pen.fillStyle = color;
   for (let y = 0; y < height; y++) {
     const half = Math.floor((y % 4) * 0.6 + y * 0.24);
+    pen.fillStyle = color;
     pen.fillRect(x - half, base - height + y, half * 2 + 1, 1);
+    if (!LAND.snow || (y > 1 && y % 4 < 2)) continue; // снег лежит на нижних ветках каждого яруса
+    const near = height > 20;
+    pen.fillStyle = near ? LAND.snow : LAND.shade;
+    for (let dx = -half; dx <= half; dx++) {
+      const edge = Math.abs(dx) > half - (near ? 3 : 1);
+      if (y < 2 || (y % 4 === 3 ? (edge && (near || dx < 0)) || (near && chance((x + dx >> 1) * 3 + y * 7) < 0.45) : near && dx < 0 && edge)) pen.fillRect(x + dx, base - height + y, 1, 1);
+    }
   }
+}
+
+/** Монстрик в колпаке: опушка лежит на первом широком ряду головы, хвост свисает вбок. */
+function dressed(index, left) {
+  const { rows, paint } = sprite(index);
+  const head = rows.findIndex((row) => row.slice(3, 9) === '######');
+  const width = rows[0].length;
+  const hat = HAT.rows.map((row) => (left ? [...row].reverse().join('') : row));
+  const up = HAT.rows.length - 1 - head; // сколько рядов колпака выше картинки
+  const tall = [...Array(Math.max(0, up)).fill('.'.repeat(width)), ...rows];
+  const from = Math.max(0, -up);
+  hat.forEach((row, y) => (tall[from + y] = [...tall[from + y]].map((c, x) => (row[x] !== '.' ? row[x] : c)).join('')));
+  return { rows: tall, paint: { ...paint, ...HAT.paint }, up: Math.max(0, up) };
 }
 
 /** Всё неподвижное: небо, горы, озеро, лес, берег. */
@@ -57,28 +83,33 @@ function backdrop(w, h) {
   }
   for (let x = 0; x < w; x++) {
     const far = Math.round(shore - h * 0.13 - wave(x, 2) * h * 0.08);
-    box('#5b5876', x, far, 1, shore - far);
+    box(LAND.far, x, far, 1, shore - far);
+    if (LAND.snow) { // снежные вершины: чем выше гора, тем ниже спускается снег
+      const cap = Math.round((shore - h * 0.1 - far) * 0.55 + chance(x >> 1) * 3);
+      if (cap > 0) box(LAND.shade, x, far, 1, cap);
+      if (cap > 2) box(LAND.snow, x, far, 1, Math.ceil(cap * (wave(x + 1, 2) > wave(x, 2) ? 0.7 : 0.25)));
+    }
     const near = Math.round(shore - h * 0.05 - wave(x * 1.4, 7) * h * 0.035);
-    box('#434a68', x, near, 1, shore - near);
+    box(LAND.near, x, near, 1, shore - near);
   }
-  for (let x = 0; x < w; x += 3) pine(pen, x, shore, Math.round(6 + chance(x) * 9), '#333c55');
-  box('#4d5677', 0, shore, w, ground - shore);
+  for (let x = 0; x < w; x += 3) pine(pen, x, shore, Math.round(6 + chance(x) * 9), LAND.trees);
+  box(LAND.water, 0, shore, w, ground - shore + 4); // с запасом: берег неровный
   for (let y = shore; y < ground; y++) {
     for (let i = 0; i < w / 26; i++) {
       const seed = y * 31 + i;
-      if (chance(seed) < 0.45) box(chance(seed + 9) < 0.5 ? '#5f688a' : '#424a69', Math.floor(chance(seed + 3) * w), y, 3 + Math.floor(chance(seed + 5) * 9), 1);
+      if (chance(seed) < 0.45) box(LAND.ripple[chance(seed + 9) < 0.5 ? 0 : 1], Math.floor(chance(seed + 3) * w), y, 3 + Math.floor(chance(seed + 5) * 9), 1);
     }
     const width = 2 + Math.floor(chance(y) * 7);
     if (moonlit && y % 2) box('#b9a596', moonX - Math.floor(width / 2), y, width, 1);
   }
   for (let x = 0; x < w; x++) {
     const top = Math.round(ground - wave(x * 0.6, 4) * 2);
-    box('#3b5250', x, top, 1, h - top);
-    box('#4f6b5f', x, top, 1, 2);
-    if (chance(x + 0.5) < 0.3) box('#4f6b5f', x, top - 1 - Math.floor(chance(x + 0.7) * 2), 1, 2);
-    if (chance(x + 0.2) < 0.25) box('#334746', x, top + 5 + Math.floor(chance(x + 0.9) * (h - ground)), 2, 1);
+    box(LAND.ground, x, top, 1, h - top);
+    box(LAND.top, x, top, 1, LAND.snow ? 3 + Math.round(wave(x, 9) + 1) : 2);
+    if (!LAND.snow && chance(x + 0.5) < 0.3) box(LAND.top, x, top - 1 - Math.floor(chance(x + 0.7) * 2), 1, 2);
+    if (chance(x + 0.2) < 0.25) box(LAND.speck, x, top + 5 + Math.floor(chance(x + 0.9) * (h - ground)), 2, 1);
   }
-  for (const [at, size] of [[0.965, 0.52], [1, 0.4], [0.93, 0.33]]) pine(pen, Math.round(w * at), ground + 4, Math.round(h * size), '#28323f');
+  for (const [at, size] of [[0.965, 0.52], [1, 0.4], [0.93, 0.33]]) pine(pen, Math.round(w * at), ground + 4, Math.round(h * size), LAND.pine);
   return canvas;
 }
 
@@ -93,7 +124,8 @@ export function createScene(onSecret) {
   const canvas = document.createElement('canvas');
   const pen = canvas.getContext('2d');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const crowd = Array.from({ length: SPRITE_COUNT }, (_, i) => i).sort(() => Math.random() - 0.5).slice(0, 4);
+  const crowd = Array.from({ length: SPRITE_COUNT }, (_, i) => i).sort(() => Math.random() - 0.5).slice(0, 4)
+    .map((index, i) => (NEW_YEAR ? dressed(index, i < 2) : { ...sprite(index), up: 0 }));
   let still = null;
   let center = 0;
   let tick = 0;
@@ -118,10 +150,11 @@ export function createScene(onSecret) {
       pen.fillRect(Math.floor(chance(i) * w), Math.floor(chance(i + 0.4) * h * 0.4), 1, 1);
     }
     const { left, top, floor } = tvPlace();
-    pen.fillStyle = '#5d7a68'; // свет экрана на траве
+    pen.fillStyle = LAND.glow; // свет экрана на земле
     pen.fillRect(left - 5, floor, 26, 1);
     pen.fillRect(left - 2, floor + 1, 20, 1);
     stamp(pen, { rows: TV, paint: TV_INK }, left, top);
+    if (LAND.snow) stamp(pen, { rows: ['..sss......ss...', 'sssssss..ssssss.'], paint: { s: '#f3f6fc' } }, left, top + 2);
     const [sky, land, hero] = SHOWS[(Math.floor(tick / 12) + channel) % SHOWS.length];
     pen.fillStyle = sky;
     pen.fillRect(left + 2, top + 5, 10, 6);
@@ -133,11 +166,11 @@ export function createScene(onSecret) {
       pen.fillStyle = ['#1d2233', '#8a8fae', '#e9e2d0'][Math.floor(chance(i + clicks * 61) * 3)];
       pen.fillRect(left + 2 + (i % 10), top + 5 + Math.floor(i / 10), 1, 1);
     }
-    crowd.forEach((index, i) => {
+    crowd.forEach((one, i) => {
       const x = center + [-40, -24, 12, 28][i];
       if (x + 12 > w) return; // на узком экране крайний не помещается
       const hop = tick % 9 === i * 2 ? 1 : 0;
-      stamp(pen, sprite(index), x, floor - 8 - hop + (i % 3 ? 1 : 3));
+      stamp(pen, one, x, floor - 8 - one.up - hop + (i % 3 ? 1 : 3));
     });
   }
 

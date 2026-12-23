@@ -229,8 +229,10 @@ export class Campaign {
       this.take(p.id, key);
       return;
     }
-    if (room.phase === 'intro' && key === 'ready') this.ready.add(p.id);
-    else if (room.phase !== 'aim' || !aim(board, p.id, key)) return;
+    if (room.phase === 'intro' && key === 'ready') {
+      if (this.ready.has(p.id)) return;
+      this.ready.add(p.id);
+    } else if (room.phase !== 'aim' || !aim(board, p.id, key)) return;
     room.broadcast();
     this.check();
   }

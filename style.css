@@ -631,6 +631,7 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .setup > :is(.picks-list, .start, [data-wait], .notice) { grid-column: 2; }
   .setup > .picks-list { grid-row: 1 / 3; }
   .setup > :is(.start, [data-wait]) { grid-row: 3 / 5; }
+  .start:not([hidden]) + [data-wait] { margin-top: 3.125rem; } /* в игре одному видны обе, строка под кнопкой */
   .setup { --row: 2.375rem; }
   .paces p { font-size: .8rem; line-height: 1.3; }
   .pick { grid-template-columns: 5rem minmax(0, 1fr); gap: .5rem; font-size: .85rem; }
@@ -733,11 +734,11 @@ button.team { box-shadow: inset 0 calc(var(--dot) * -1) #1d223355; }
 .stage.conquest { grid-template-columns: minmax(0, 2.1fr) minmax(19rem, 1fr); align-items: stretch; }
 .fieldbox { position: relative; overflow: hidden; min-height: 0; min-width: 0; background: var(--night); }
 .fieldbox canvas { display: block; image-rendering: pixelated; }
-.water, .island, .marks, .over { position: absolute; }
-.water { top: 0; left: 0; }
+.fieldbox :is(.water, .island, .marks, .over) { position: absolute; }
+.fieldbox .water { top: 0; left: 0; }
 .island canvas { width: 100%; height: 100%; }
-.marks, .over { inset: 0; }
-.over > * { position: absolute; transform: translate(-50%, -50%); }
+.fieldbox :is(.marks, .over) { inset: 0; }
+.fieldbox .over > * { position: absolute; transform: translate(-50%, -50%); }
 .tile { width: calc(var(--px) * 40); height: calc(var(--px) * 38); clip-path: polygon(50% 0, 100% 26%, 100% 74%, 50% 100%, 0 74%, 0 26%); }
 .tile:focus-visible { outline: none; }
 .chip { width: calc(var(--px) * 13); height: calc(var(--px) * 13); box-shadow: 0 0 0 var(--px) var(--deep); pointer-events: none; }
@@ -827,6 +828,7 @@ button.team { box-shadow: inset 0 calc(var(--dot) * -1) #1d223355; }
   .at-war .goal { margin-left: 0; font-size: .75rem; padding: .25rem .5rem; }
   .goal .dots { width: 1.125rem; }
   .goal .words { min-height: 0; max-width: 6.5rem; line-height: 1.15; }
+  .people:has(.team) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .team { min-width: 0; min-height: 1.75rem; font-size: .7rem; padding: .125rem .375rem; }
 }
 .goal .words { display: block; min-height: 0; }

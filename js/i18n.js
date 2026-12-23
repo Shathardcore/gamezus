@@ -164,7 +164,7 @@ const TEXT = {
   goal_land: ['Захвати земли', 'Захопи землі', 'Take lands'],
   goal_tower: ['Сбей башни', 'Збий вежі', 'Break towers'],
   goal_hold: ['Отбей атаки', 'Відбий атаки', 'Repel attacks'],
-  goal_point: ['Захвати особые земли', 'Захопи особливі землі', 'Take special lands'],
+  goal_point: ['Особые земли', 'Особливі землі', 'Special lands'],
   tie: ['Ничья', 'Нічия', 'Tie'],
   tieAbout: ['Играем, пока не угадает только один', 'Граємо, поки не вгадає лише один', 'We play until only one gets it right'],
   tieWith: ['Ничья: {names}. Победит единственный, кто угадает', 'Нічия: {names}. Переможе єдиний, хто вгадає', 'Tie: {names}. The only right answer wins'],

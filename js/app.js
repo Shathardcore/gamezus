@@ -1272,7 +1272,7 @@ function playerNote(p) {
 /** Таблица игроков. В итогах добавляются среднее время, лучшая серия и отметки по раундам. */
 function board(full) {
   const list = [...state.players].sort((a, b) => a.place - b.place);
-  const head = ['place', 'player', 'guessed', full ? 'bestStreak' : 'multiplier', full && 'avgTime', full && 'byRound', 'points'].filter(Boolean);
+  const head = ['place', 'player', 'guessed', full ? 'bestStreak' : 'multiplier', full && 'avgTime', full && !isField() && 'byRound', 'points'].filter(Boolean);
   return el(full ? 'table.board.full' : 'table.board',
     el('thead', el('tr', head.map((h) => el(`th.${h}`, { scope: 'col' }, h === 'place' ? el('span.sr', t(h)) : t(h))))),
     el('tbody', list.map((p) => {
@@ -1284,7 +1284,7 @@ function board(full) {
         el('td.guessed', `${stats.right}/${stats.total}`),
         full ? el('td.bestStreak', String(stats.best)) : el('td.multiplier', times(p.next)),
         full && el('td.avgTime', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
-        full && el('td.byRound', markRow(stats.marks)),
+        full && !isField() && el('td.byRound', markRow(stats.marks)),
         el('td.points', String(p.score), p.gained ? el('small', p.multiplier > 1 ? `${p.base} ${times(p.multiplier)}` : `+${p.gained}`) : null));
       if (p.id === state.me) row.classList.add('me');
       if (!p.online) row.classList.add('off');
