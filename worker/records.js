@@ -7,7 +7,7 @@ export const GAMES = {
     avatar: (raw) => isSprite(raw) || (typeof raw === 'string' && raw.length < 200 && /^https:\/\/avatars\.([\w-]+\.)?steamstatic\.com\/[\w./-]+$/.test(raw)),
   },
   guezus: {
-    board: /^((liked|similar|notes|artists|backwards|cover)(-hard)?|typed|popular):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/,
+    board: /^((liked|similar|notes|artists|backwards|cover)(-hard|-typed)?|typed|popular):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/,
     avatar: (raw) => isSprite(raw),
     photo: (raw) => typeof raw === 'string' && /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,80}$/.test(raw),
   },
@@ -23,13 +23,15 @@ const MAX_BOARDS = 100; // столько досок можно слить в о
 const KEPT = 1000; // строк на доску
 const PER_MINUTE = 60;
 
+const bonus = (board) => (/^\w+-typed:/.test(board) ? 6 / 5 : 1); // в Guezus ответ «По памяти» приносит в 1,2 раза больше
+
 export const maxScore = (rounds) => POINTS.slice(0, rounds).reduce((a, b) => a + b, 0) + Math.max(0, rounds - POINTS.length) * POINTS.at(-1);
 
 function isPlausible(game, { board, score, rounds } = {}) {
   if (typeof board !== 'string' || !GAMES[game].board.test(board) || !Number.isInteger(score) || score < 1) return false;
   const fixed = Number(/:(5|10|15|20):/.exec(board)?.[1]);
   const played = fixed || (Number.isInteger(rounds) && rounds > 0 ? Math.min(rounds, MAX_ROUNDS) : OPEN_ROUNDS);
-  return score <= maxScore(played);
+  return score <= Math.ceil(maxScore(played) * bonus(board));
 }
 
 /** Невидимые знаки и знаки смены направления письма в именах ломают таблицу. */

@@ -623,6 +623,15 @@ test('таблица рекордов: невозможное не приним�
   assert.equal(await count('guezus', [{ board: 'artists:10:30', score: 1791 }]), 0);
   for (const mode of ['backwards', 'backwards-hard', 'cover', 'cover-hard', 'popular']) assert.equal(await count('guezus', [{ board: `${mode}:5:10`, score: 790 }]), 1);
   assert.equal(await count('guezus', [{ board: 'popular-hard:5:10', score: 100 }]), 0);
+  for (const mode of ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover']) {
+    assert.equal(await count('guezus', [{ board: `${mode}-typed:5:20`, score: 948 }]), 1);
+    assert.equal(await count('guezus', [{ board: `${mode}-typed:5:20`, score: 949 }]), 0);
+  }
+  assert.equal(await count('guezus', [{ board: 'liked-typed:endless:10', score: 468, rounds: 3 }]), 1);
+  assert.equal(await count('guezus', [{ board: 'liked-typed:endless:10', score: 469, rounds: 3 }]), 0);
+  assert.equal(await count('guezus', [{ board: 'liked:5:20', score: 791 }]), 0); // без «По памяти» предел прежний
+  assert.equal(await count('guezus', [{ board: 'typed:5:20', score: 791 }]), 0);
+  for (const mode of ['popular-typed', 'typed-typed', 'liked-hard-typed']) assert.equal(await count('guezus', [{ board: `${mode}:5:20`, score: 100 }]), 0);
   assert.equal(await count('guezus', [{ board: 'higher:endless:20', score: 590, rounds: 4 }]), 1);
   assert.equal(await count('guezus', [{ board: 'higher:endless:20', score: 591, rounds: 4 }]), 0);
   for (const board of ['higher:5:20', 'higher-hard:endless:20']) assert.equal(await count('guezus', [{ board, score: 100 }]), 0);
