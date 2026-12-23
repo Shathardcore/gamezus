@@ -2,6 +2,7 @@
 import { FIGHT_START, castleArt, createField, fieldIcon } from './field.js';
 import { buzz, sounds } from './feel.js';
 import { t } from './i18n.js';
+import { stateSvg } from './sprites.js';
 
 const STEPS = ['intro', 'aim', 'share', 'fight'];
 export const isStep = (phase) => STEPS.includes(phase);
@@ -74,13 +75,17 @@ export function createConquest({ app, el, avatar, send, get, bar, onTick }) {
       const now = get().players.find((q) => q.id === p.id) ?? p;
       const lord = players.find((q) => q.id === lords[p.id]);
       const left = share?.queue[turn(p)].left;
-      const node = el('div.seat', avatar(p),
+      const done = phase === 'play' ? now.answered && !isWatching(p.id) : phase === 'aim' ? raids.some((x) => x.by === p.id) : ready.includes(p.id);
+      const thinking = phase === 'play' && now.online && !isWatching(p.id);
+      const about = t(done ? 'answered' : 'thinking');
+      const badge = el(done ? 'i.badge.done' : 'i.badge', { role: 'img', 'aria-label': about, title: about });
+      badge.innerHTML = stateSvg(done);
+      const node = el('div.seat', avatar(p), (done || thinking) && badge,
         el('span.who', el('span.nick', { title: p.name }, p.name), el('small', !now.online ? t('offline') : lord ? t('helps', { name: lord.name }) : t('nRight', { n: sums[p.id] }))),
         phase !== 'fight' && (p.id === rival || raiders.includes(p.id)) && el(`span.clashes.${p.id === rival ? 'foe' : 'raider'}`, { role: 'img', 'aria-label': t(p.id === rival ? 'isTarget' : 'isRaider'), title: t(p.id === rival ? 'isTarget' : 'isRaider') }, icon('swords')),
         share ? el('b.take', { title: t('takeLand', { n: left }), 'aria-label': t('takeLand', { n: left }) }, `×${left}`) : el('b', { title: t('points') }, String(p.score)));
       node.classList.toggle('now', p.id === share?.picker);
       node.classList.toggle('me', p.id === get().me);
-      node.classList.toggle('done', phase === 'play' ? now.answered : phase === 'aim' ? raids.some((x) => x.by === p.id) : ready.includes(p.id));
       node.classList.toggle('off', !now.online);
       return node;
     }));
