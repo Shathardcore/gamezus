@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { isRivalry, MODES, Room, SOLO_MODES, sanitizeAvatar, sanitizeGames } from '../js/game.js';
+import { FIELD, isRivalry, MODES, Room, SOLO_MODES, sanitizeAvatar, sanitizeGames } from '../js/game.js';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { boardsOf, createRecords, tableOf, TABLES } from '../js/records.js';
 import { givesAway, isRight, makeIndex, plainName, sameSeries, suggest } from '../js/names.js';
@@ -58,7 +58,7 @@ async function setup(t, options = {}, source = details) {
 }
 const answerWith = (choice) => (m, c) => m.phase === 'play' && m.round.mine === null && c.send({ type: 'answer', n: m.n, choice, text: c.names?.[choice + m.round.misses.length] });
 
-for (const mode of MODES) for (const hard of [false, true]) {
+for (const mode of MODES.filter((m) => m !== FIELD)) for (const hard of [false, true]) {
   test(`игра целиком: ${mode}${hard ? ', хард' : ''}`, async (t) => {
     const { client } = await setup(t);
     const [a, b, c] = ['anna', 'boris', 'vera'].map((id, i) => client(id, answerWith(i)));
@@ -758,6 +758,114 @@ test('профили гостей: прежней базе добавляютс�
   const ask = recordsApi(Profiles, 'profiles', db);
   assert.deepEqual(db.prepare('SELECT nick FROM profiles ORDER BY rowid').all().map((r) => r.nick), ['еж', null, 'кот', null, null]);
   assert.equal((await ask('name', { name: 'КОТ' })).free, false);
+});
+
+// ---------- «Захват» ----------
+
+const FAST = { intro: 20, aim: 60, turn: 20, away: 5, pause: 2, fight: 5, eachFight: 0, gains: 5, cut: 5 };
+/** Отвечает первой строкой подсказок, а знаток правильно: названия подставных игр совпадают с номером в адресе картинки. */
+const fieldPlayer = (clever) => (m, c) => {
+  if (m.phase === 'play' && !m.round.done && !m.round.misses.length) {
+    const id = Number(m.round.image.match(/x\/(-?\d+)/)[1]);
+    const title = hits.find((h) => h.id === id)?.name ?? `Game ${id}`;
+    c.send(clever(m.n) ? { type: 'answer', n: m.n, text: title } : { type: 'answer', n: m.n, skip: true });
+  }
+  if (['aim', 'share'].includes(m.phase) && m.field.picking.length && !m.field.raids.some((r) => r.by === m.me)) c.send({ type: 'tap', key: m.field.picking[0] });
+};
+
+test('«Захват»: партия целиком, за ход по игре от каждого', async (t) => {
+  const { client } = await setup(t, { fieldTimes: FAST, revealMs: 3 });
+  const [a, b, c] = [client('anna', fieldPlayer((n) => n % 4)), client('boris', fieldPlayer((n) => n % 3)), client('clara', fieldPlayer((n) => n % 2))];
+  a.send({ type: 'library', games: library(1, 60) });
+  b.send({ type: 'library', games: library(101, 60) });
+  c.send({ type: 'library', games: [] }); // без Steam: за неё игры из готового списка
+  a.send({ type: 'settings', mode: FIELD, source: 'ours' });
+  assert.equal((await a.until((m) => m.settings.mode === FIELD)).settings.seconds, 15);
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+
+  const seen = [...new Map(a.all.filter((m) => m.phase === 'reveal').map((m) => [m.n, m])).values()];
+  const regular = seen.filter((m) => !m.field.extra);
+  assert.equal(regular.length % 3, 0);
+  for (let i = 0; i < regular.length; i += 3) {
+    const from = regular.slice(i, i + 3).map(({ round: { answer: { id } } }) => (id < 100 ? 'a' : id < 1000 ? 'b' : 'c')).sort();
+    assert.deepEqual(from, ['a', 'b', 'c']);
+  }
+  assert.equal(new Set(seen.map((m) => m.round.answer.id)).size, seen.length, 'игры не повторяются');
+  assert.ok(new Set(seen.map((m) => m.round.kind)).size > 2, 'вопросы разных видов');
+  for (const m of seen.filter((x) => x.field.extra)) assert.ok(m.round.answer.id >= 1000, 'дополнительный вопрос никому не помогает');
+  for (const m of a.all.filter((x) => x.phase === 'fight')) for (const f of m.field.fights) assert.equal(f.won, f.score[0] > f.score[1]);
+  for (const m of a.all.filter((x) => x.phase === 'play')) {
+    const mine = m.players.find((p) => p.id === m.me);
+    assert.equal(mine.gained, null);
+    assert.ok(m.field.sharing ? m.round.letters === '' : m.round.letters.length <= 2);
+  }
+  assert.ok(end.field.cells.every((cell) => cell.owner));
+  assert.deepEqual(end.players.map((p) => p.place).sort(), [1, 2, 3]);
+  assert.ok(end.players.every((p) => p.score > 0));
+  a.send({ type: 'lobby' });
+  a.send({ type: 'settings', mode: 'shot' });
+  const lobby = await a.until((m) => m.phase === 'lobby' && m.settings.mode === 'shot');
+  assert.equal(lobby.settings.seconds, 30);
+  assert.equal(lobby.field, null);
+});
+
+test('«Захват» продолжается после перезагрузки ведущего', async (t) => {
+  const { client, room } = await setup(t, { fieldTimes: FAST, revealMs: 3 });
+  const snaps = {};
+  const a = client('anna', (m, c) => {
+    snaps[room.phase] ??= JSON.parse(JSON.stringify(room.snapshot()));
+    fieldPlayer((n) => n % 4)(m, c);
+  });
+  client('boris', fieldPlayer((n) => n % 3));
+  a.send({ type: 'settings', mode: FIELD, source: 'hits' });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'final');
+  for (const phase of ['intro', 'share', 'aim', 'fight', 'play', 'reveal']) {
+    const back = Room.restore(snaps[phase], details, { fieldTimes: FAST, revealMs: 3 });
+    t.after(() => back.close());
+    const end = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${phase}: ${back.phase} ${back.n}`)), 6000);
+      for (const [id, wit] of [['anna', 4], ['boris', 3]]) {
+        const me = { send: (m) => back.handle(id, m) };
+        back.join({ id, name: id, send: (m) => m.type === 'state' && setImmediate(() => {
+          if (m.phase === 'loading' && m.round) me.send({ type: 'ready', n: m.n });
+          fieldPlayer((n) => n % wit)(m, me);
+          if (m.phase === 'final') {
+            clearTimeout(timer);
+            resolve(m);
+          }
+        }) });
+      }
+    });
+    assert.ok(end.field.cells.every((c) => c.owner), phase);
+  }
+});
+
+test('«Захват» командами: раздача, смена команды, общее место', async (t) => {
+  const { client } = await setup(t, { fieldTimes: FAST, revealMs: 3 });
+  const [a, b, c, d] = ['anna', 'boris', 'clara', 'denis'].map((id, i) => client(id, fieldPlayer((n) => n % (i + 2))));
+  a.send({ type: 'settings', mode: FIELD, source: 'hits', teams: 2 });
+  assert.deepEqual((await a.until((m) => m.settings.teams === 2)).players.map((p) => p.team), [0, 1, 0, 1]);
+  await b.until((m) => m.settings.teams === 2);
+  b.send({ type: 'team', id: a.last.me }); // чужую команду меняет только ведущий
+  b.send({ type: 'team', id: b.last.me });
+  assert.deepEqual((await a.until((m) => m.players[1].team === 0)).players.map((p) => p.team), [0, 0, 0, 1]);
+  a.send({ type: 'start' });
+  await a.until((m) => m.notice?.key === 'unevenTeams');
+  a.send({ type: 'team', id: a.last.players[2].id });
+  await a.until((m) => m.players[2].team === 1);
+  a.send({ type: 'start' });
+  const { players: [p1, p2, p3, p4] } = await a.until((m) => m.phase === 'final');
+  assert.deepEqual([p1.place, p3.place].sort(), [1, 3]);
+  assert.ok(p1.place === p2.place && p3.place === p4.place && p1.score === p2.score);
+  a.send({ type: 'lobby' });
+  c.leave();
+  d.leave();
+  a.send({ type: 'settings', teams: 0 });
+  b.leave();
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'needPlayers');
 });
 
 test('рекорды: в зачёт 10 раундов по 30 секунд, «На вылет» и «Без таймера» общие', () => {
