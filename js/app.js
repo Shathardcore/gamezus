@@ -451,6 +451,10 @@ function home() {
   cover(
     back,
     el('form.stack', submit(invited ? goJoin : goCreate), el('div.whoami', meButton(), el('label.field', t('yourName'), name)), !library && spritePicker(), invited ? [join, create] : [create, join]),
+    connected() && el('button.btn.quiet.slim', { type: 'button', 'data-top': '', onclick: () => {
+      if (name.value.trim()) store.set('name', name.value.trim());
+      openTop();
+    } }, t('leaderboard')),
     el('div.account', library && el('p', { 'data-library': '' }, t('fromSteam', { n: library.games.length })),
       el('div.seg',
         library && el('button', { type: 'button', onclick: () => connectProfile(library.id) }, t('refresh')),
@@ -528,7 +532,7 @@ function lobby(fresh) {
     app.replaceChildren(
       bar(),
       state.solo
-        ? el('section.invite', el('p.big', t('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
+        ? el('section.invite', el('p.big', t('solo')), connected() && el('button.btn.quiet', { type: 'button', onclick: () => openTop(currentTop()) }, t('leaderboard')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome')))
         : el('section.invite', el('div.codebox', el('span', t('roomCode')), el('p.big', state.code)), el('button.btn', { type: 'button', onclick: copyInvite }, t('invite')), el('button.btn.quiet.slim', { type: 'button', onclick: () => leave() }, t('logout'))),
       el('div.lobby',
         el('section.setup',
@@ -633,51 +637,89 @@ function recordsKey() {
 /** Шлём все рекорды с устройства, нужный первым: что не дошло из-за связи, дойдёт в следующий раз. */
 async function publish(first) {
   if (!isPublic() || !connected()) return;
-  const [me] = state.players;
+  const me = { name: store.get('name'), avatar: library?.avatar ?? mySprite() };
   const rounds = store.get('recordRounds') ?? {};
   const records = Object.entries(store.get('records2') ?? {}).filter(([, score]) => score > 0).map(([board, score]) => ({ board, score, rounds: rounds[board] }));
   records.sort((a, b) => (b.board === first) - (a.board === first));
   await saveRecords(recordsKey(), me, records);
 }
 
-/** Доска словами: «Скриншот, Хиты Steam, хард, 5 раундов, 30 с». */
-function boardName(board) {
-  const [mode, source, hard, length, extra] = board.split(':');
-  const isCalmBoard = length === 'calm';
-  return [t(isCalmBoard && mode === 'shot' ? 'tiles' : mode), t(source === 'ours' ? 'mine' : source), hard && t('hard').toLowerCase(),
-    ...(isCalmBoard ? [t('calm').toLowerCase(), extra && t(extra).toLowerCase()] : [length === 'endless' ? t('endless').toLowerCase() : t('nRounds', { n: Number(length) }), t('seconds', { n: extra })])].filter(Boolean).join(', ');
+// Набор настроек в таблице не делит игроков: список один на режим и способ игры, а настройки подписаны под именем.
+function boardsOf(mode, way) {
+  const lengths = way === 'calm' ? (mode === 'clues' ? [''] : ARTS).map((art) => `calm:${art}`)
+    : (way === 'endless' ? ['endless'] : ROUNDS).flatMap((n) => SECONDS.map((s) => `${n}:${s}`));
+  return SOURCES.flatMap((source) => ['', 'hard'].flatMap((hard) => lengths.map((length) => `${mode}:${source}:${hard}:${length}`)));
+}
+const placeOf = (board) => {
+  const [mode, , , length] = board.split(':');
+  return { mode, way: ['calm', 'endless'].includes(length) ? length : 'rounds' };
+};
+
+/** Настройки словами: «10 раундов, 30 с, хард, Хиты Steam». */
+function boardDetails(board) {
+  const [, source, hard, length, extra] = board.split(':');
+  return [Number(length) && t('nRounds', { n: Number(length) }), extra && (length === 'calm' ? t(extra) : t('seconds', { n: extra })), hard && t('hard').toLowerCase(), source === 'ours' ? t('ownGames') : t(source)].filter(Boolean).join(', ');
 }
 
-/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. */
-function openTop() {
-  const current = recordKey(state.settings.mode);
+/** Окно с таблицей. Размер его постоянный, прокручивается только список внутри. Без wanted откроется там, где есть записи. */
+function openTop(wanted) {
+  let { mode, way } = wanted ?? { mode: SOLO_MODES[0], way: PACES[0] };
   const list = el('ol.tops');
+  const mine = el('ol.tops.own', { hidden: true });
   const note = el('p.topnote', { role: 'status' });
-  const picker = el('select', { 'aria-label': t('mode'), onchange: () => load() }, el('option', { value: current }, boardName(current)));
+  const about = el('p', { role: 'status' });
   const action = el('button.btn.slim', { type: 'button', onclick: toggle });
-  const about = el('p');
-  const row = (r) => el(r.me ? 'li.me' : 'li', el('span.place', String(r.place)), avatar({ ...r, color: r.place % 8 }), el('span.who', el('span.nick', { title: r.name }, r.name), r.me && el('small', t('you'))), el('b', String(r.score)));
+  const choice = (values, text, pick) => el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-value': v, onclick: () => {
+    pick(v);
+    load();
+  } }, text(v))));
+  const modes = choice(SOLO_MODES, (id) => t(id), (id) => {
+    mode = id;
+    const some = filled?.filter((p) => p.mode === id) ?? [];
+    if (some.length && !some.some((p) => p.way === way)) ({ way } = some[0]); // пустой список рядом с заполненным не показываем
+  });
+  const ways = choice(PACES, t, (id) => (way = id));
+  const row = (r) => el(r.me ? 'li.me' : 'li', el('span.place', String(r.place)), avatar({ ...r, color: r.place % 8 }),
+    el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [r.me && t('you'), boardDetails(r.board)].filter(Boolean).join(', '))), el('b', String(r.score)));
   const say = (text) => {
     note.textContent = text;
     note.hidden = !text;
   };
+  const mark = (filled) => {
+    for (const [group, chosen, has] of [[modes, mode, (p, v) => p.mode === v], [ways, way, (p, v) => p.way === v && p.mode === mode]]) {
+      for (const b of group.children) {
+        b.setAttribute('aria-pressed', String(b.dataset.value === chosen));
+        if (filled) b.classList.toggle('bare', !filled.some((p) => has(p, b.dataset.value)));
+      }
+    }
+  };
 
   let asked = 0;
-  async function load() {
-    const mine = ++asked;
+  let filled = null;
+  async function load(canMove = false) {
+    const turn = ++asked;
+    mark(filled);
     try {
-      const { rows, me, boards } = await topOf(picker.value, isPublic() ? recordsKey() : undefined);
-      if (mine !== asked) return; // уже выбрали другую доску
-      const chosen = picker.value;
-      const others = boards.map(([board]) => board).filter((board) => board !== current);
-      picker.replaceChildren(...[current, ...others].map((board) => el('option', { value: board, selected: board === chosen }, boardName(board))));
-      list.replaceChildren(...rows.map(row), ...(me && !rows.some((r) => r.me) ? [row({ ...me, me: true })] : []));
+      const { rows, me, boards } = await topOf(boardsOf(mode, way), isPublic() ? recordsKey() : undefined);
+      if (turn !== asked) return; // уже выбрали другое
+      filled = boards.map(([board, n]) => ({ ...placeOf(board), n }));
+      if (canMove && !rows.length && filled.length) {
+        const size = (p) => filled.reduce((sum, q) => sum + (q.mode === p.mode && q.way === p.way ? q.n : 0), 0);
+        ({ mode, way } = filled.reduce((a, b) => (size(b) > size(a) ? b : a)));
+        await load();
+        return;
+      }
+      mark(filled);
+      list.replaceChildren(...rows.map(row));
       list.scrollTop = 0;
+      mine.hidden = !me || me.place <= SEEN_ROWS;
+      mine.replaceChildren(...(mine.hidden ? [] : [row({ ...me, me: true })]));
       say(rows.length ? '' : t('emptyTop'));
     } catch (e) {
-      if (mine !== asked) return;
+      if (turn !== asked) return;
       console.warn('records', e);
       list.replaceChildren();
+      mine.hidden = true;
       say(t('topFailed'));
     }
   }
@@ -685,36 +727,44 @@ function openTop() {
   function showAction() {
     action.textContent = t(isPublic() ? 'leaveTop' : 'joinTop');
     action.classList.toggle('quiet', isPublic());
-    about.textContent = t(isPublic() ? 'inTop' : 'joinTopAbout');
+    about.textContent = t(!isPublic() ? 'joinTopAbout' : Object.keys(store.get('records2') ?? {}).length ? 'inTop' : 'inTopLater');
   }
 
   async function toggle() {
-    action.disabled = true;
     const joining = !isPublic();
+    if (joining && !store.get('name')) {
+      about.textContent = t('needName');
+      return;
+    }
+    action.disabled = true;
+    let failed = false;
     try {
       store.set('public', joining);
-      await (joining ? publish(current) : forgetMe(recordsKey()));
+      await (joining ? publish() : forgetMe(recordsKey()));
     } catch (e) {
       console.warn('records', e);
       store.set('public', !joining);
-      toast(t('topFailed'));
+      failed = true;
     }
     action.disabled = false;
     showAction();
-    load();
+    if (failed) about.textContent = t('topFailed');
+    else load(joining);
   }
 
   const box = el('dialog.top', { 'aria-labelledby': 'top', onclose: () => box.remove() },
     el('div.row', el('p.big', { id: 'top' }, t('leaderboard')), el('button.btn.quiet.slim', { type: 'button', onclick: () => box.close() }, t('close'))),
-    picker,
-    el('div.toplist', note, list),
+    el('div.topbar', modes, ways),
+    el('div.toplist', note, list, mine),
     el('div.row', about, action));
   say(t('loadingTop'));
   showAction();
   document.body.append(box);
   box.showModal();
-  load();
+  load(true);
 }
+const SEEN_ROWS = 8; // своя строка ниже этой стоит ещё и под списком, чтобы её не искать
+const currentTop = () => ({ mode: state.settings.mode, way: pace() });
 
 function nameLines(p, ...details) {
   const about = [p.id === state.me && t('you'), ...details].filter(Boolean).join(', ');
@@ -1243,13 +1293,13 @@ function final(fresh) {
     const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
       : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
     const place = score > best && isPublic() && connected() && el('dd', '…'); // строка стоит сразу, чтобы экран потом не сдвинулся
-    saved.then(() => place && topOf(recordKey(state.settings.mode), recordsKey()))
+    saved.then(() => place && topOf(boardsOf(state.settings.mode, pace()), recordsKey()))
       .then((top) => place && (place.textContent = top.me ? String(top.me.place) : t('none')))
       .catch((e) => {
         console.warn('records', e);
         if (place) place.textContent = t('none');
       });
-    if (connected()) again.append(el('button.btn.quiet', { type: 'button', onclick: openTop }, t('leaderboard')));
+    if (connected()) again.append(el('button.btn.quiet', { type: 'button', onclick: () => openTop(currentTop()) }, t('leaderboard')));
     const fact = (name, value) => el('div', el('dt', name), el('dd', value));
     app.replaceChildren(bar(), el('section.results',
       el('h1', t('nPoints', { n: score })), note && el('p.lead', note), notice,

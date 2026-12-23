@@ -219,6 +219,8 @@ const TEXT = {
   joinTopAbout: ['Имя, аватарку и рекорды увидят все', 'Імʼя, аватарку та рекорди побачать усі', 'Everyone will see your name, avatar and records'],
   leaveTop: ['Убрать меня', 'Прибрати мене', 'Remove me'],
   inTop: ['Твои рекорды видны всем', 'Твої рекорди видно всім', 'Everyone can see your records'],
+  inTopLater: ['Сыграй один на рекорд, и он появится здесь', 'Зіграй сам на рекорд, і він зʼявиться тут', 'Play solo and your record will appear here'],
+  ownGames: ['свои игры', 'свої ігри', 'own games'],
   topPlace: ['Место в таблице', 'Місце в таблиці', 'Leaderboard place'],
   nRounds: ['{n} раунд|{n} раунда|{n} раундов', '{n} раунд|{n} раунди|{n} раундів', '{n} round|{n} rounds'],
   toRecord: ['До рекорда: {n}', 'До рекорду: {n}', '{n} short of the record'],

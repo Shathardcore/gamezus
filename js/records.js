@@ -11,8 +11,8 @@ async function post(action, body) {
   return response.json();
 }
 
-/** {rows: [{place, name, avatar, score, me}], me, total, boards: [[доска, игроков]]} */
-export const topOf = (board, key) => post('top', { board, key });
+/** Доски сливаются в один список. {rows: [{place, name, avatar, score, board, me}], me, total, boards: [[доска, игроков]]} */
+export const topOf = (boards, key) => post('top', { boards, key });
 /** records: [{board, score, rounds}], важные первыми. */
 export const saveRecords = (key, { name, avatar }, records) => post('save', { key, name, avatar, records: records.slice(0, MAX_RECORDS) });
 export const forgetMe = (key) => post('forget', { key });
