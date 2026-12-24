@@ -295,17 +295,18 @@ export const beaconsOf = (b, id) => Math.min(MAX_BEACONS, keysOf(b, (c) => c.poi
 
 const worth = (c) => (c.castle ? VALUE.castle : VALUE.land);
 
-/** Очки земли, монет и заданий, общие у всей стороны: у хозяина с помощниками или у команды. У команды это среднее на игрока. */
+/** Очки земли, монет и заданий. Всё, что добыли помощники, идёт хозяину, а у них самих 0: они проиграли. У команды это среднее на игрока. */
 export function landScore(b, id) {
+  if (!b.teams && lordOf(b, id) !== id) return 0;
   const land = Object.values(b.cells).reduce((n, c) => n + (c.owner && allies(b, c.owner, id) ? worth(c) : 0), 0);
   const sum = land + b.ids.reduce((n, other) => n + (allies(b, other, id) ? b.bonus[other] : 0), 0);
   return b.teams ? Math.round(sum / teamSize(b, lordOf(b, id))) : sum;
 }
 
-/** Места: сначала хозяева по очкам, сразу за каждым его помощники, последний взятый выше. */
+/** Места: сначала хозяева по очкам, в конце проигравшие, последний взятый выше. */
 export function ranking(b, right) {
   const lords = b.ids.filter((id) => lordOf(b, id) === id).sort((x, y) => landScore(b, y) - landScore(b, x) || right(y) - right(x));
-  return lords.flatMap((lord) => [lord, ...b.fallen.filter((id) => lordOf(b, id) === lord).reverse()]);
+  return [...lords, ...[...b.fallen].reverse()];
 }
 
 /** Команды по местам: сначала по очкам, а павшая целиком идёт сразу за той, которой помогает. */

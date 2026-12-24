@@ -144,6 +144,7 @@ const TEXT = {
   unevenTeams: ['Уравняй команды', 'Зрівняй команди', 'Even out the teams'],
   sharing: ['Делим остров', 'Ділимо острів', 'Sharing the island'],
   war: ['Война', 'Війна', 'War'],
+  castleLost: ['замок взят', 'замок узято', 'castle taken'],
   helps: ['помогает: {name}', 'допомагає: {name}', 'helping {name}'],
   castleOf: ['Замок, {name}', 'Замок, {name}', 'Castle, {name}'],
   landOf: ['Земля, {name}', 'Земля, {name}', 'Land, {name}'],

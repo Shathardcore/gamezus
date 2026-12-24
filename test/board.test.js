@@ -83,14 +83,15 @@ test('после третьей башни земли переходят поб�
   assert.ok(Object.values(b.cells).every((c) => c.owner !== 'b'));
   assert.equal(b.cells[castle].castle, false);
   assert.ok(targets(b, 'b').length && targets(b, 'b').every((k) => b.cells[k].owner === 'c'));
-  assert.equal(landScore(b, 'b'), landScore(b, 'a'));
+  assert.equal(landScore(b, 'b'), 0, 'проиграл: очки победителя ему не идут');
+  assert.ok(landScore(b, 'a') > 0);
 
   const key = targets(b, 'b').find((k) => !b.cells[k].castle);
   aim(b, 'b', key);
   war(b, { b: 300, c: 10 });
   assert.equal(b.cells[key].owner, 'a', 'помощник добывает землю победителю');
   const places = ranking(b, () => 0);
-  assert.equal(places.indexOf('b'), places.indexOf('a') + 1);
+  assert.equal(places.at(-1), 'b', 'проигравший ниже всех, у кого есть очки');
 
   // Замок победителя тоже может пасть, тогда вся сторона переходит к новому хозяину.
   const home = castleOf(b, 'a');
@@ -120,7 +121,7 @@ test('павший помогает своей команде, а команда
   assert.equal(lordOf(b, 'c'), 'd');
   assert.ok(Object.values(b.cells).every((c) => c.owner !== 'c'));
   assert.ok(allies(b, 'c', 'd') && !allies(b, 'c', 'a'));
-  assert.equal(landScore(b, 'c'), landScore(b, 'd'));
+  assert.equal(landScore(b, 'c'), landScore(b, 'd'), 'команда ещё держится, очки общие');
   take('b', 'd');
   assert.ok(allies(b, 'c', 'b') && allies(b, 'd', 'a'));
   assert.deepEqual(teamRanking(b, () => 0), [['a', 'b'], ['c', 'd'], ['e', 'f']]);

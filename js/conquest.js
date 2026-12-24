@@ -64,16 +64,22 @@ export function createConquest({ app, el, avatar, send, get, bar, onTick }) {
 
   // ---------- карточки игроков ----------
 
+  /** Чей это помощник. Вдвоём с падением замка партия кончается. */
+  function helping(p, { players, field: { lords, seats } } = get()) {
+    const lord = players.find((q) => q.id === lords[p.id]);
+    if (!lord) return null;
+    return seats.length === 2 ? t('castleLost') : t('helps', { name: lord.name });
+  }
+
   function seats() {
     if (!fighting()) settled = get(); // пока идут бои, счёт и места прежние
-    const { players, field: { lords } } = settled?.field ? settled : get();
+    const { players } = settled?.field ? settled : get();
     const { phase } = get();
     const { seats: order, sums, share, raids, ready } = field();
     const { rival, raiders } = clash();
     const turn = (p) => (share ? share.queue.findIndex((q) => q.id === p.id) : p.place);
     return el('div.seats', players.filter((p) => order.includes(p.id)).sort((a, b) => turn(a) - turn(b)).map((p) => {
       const now = get().players.find((q) => q.id === p.id) ?? p;
-      const lord = players.find((q) => q.id === lords[p.id]);
       const left = share?.queue[turn(p)].left;
       const done = phase === 'play' ? now.answered && !isWatching(p.id) : phase === 'aim' ? raids.some((x) => x.by === p.id) : ready.includes(p.id);
       const thinking = phase === 'play' && now.online && !isWatching(p.id);
@@ -81,7 +87,7 @@ export function createConquest({ app, el, avatar, send, get, bar, onTick }) {
       const badge = el(done ? 'i.badge.done' : 'i.badge', { role: 'img', 'aria-label': about, title: about });
       badge.innerHTML = stateSvg(done);
       const node = el('div.seat', avatar(p), (done || thinking) && badge,
-        el('span.who', el('span.nick', { title: p.name }, p.name), el('small', !now.online ? t('offline') : lord ? t('helps', { name: lord.name }) : t('nRight', { n: sums[p.id] }))),
+        el('span.who', el('span.nick', { title: p.name }, p.name), el('small', !now.online ? t('offline') : helping(p, settled?.field ? settled : get()) || t('nRight', { n: sums[p.id] }))),
         phase !== 'fight' && (p.id === rival || raiders.includes(p.id)) && el(`span.clashes.${p.id === rival ? 'foe' : 'raider'}`, { role: 'img', 'aria-label': t(p.id === rival ? 'isTarget' : 'isRaider'), title: t(p.id === rival ? 'isTarget' : 'isRaider') }, icon('swords')),
         share ? el('b.take', { title: t('takeLand', { n: left }), 'aria-label': t('takeLand', { n: left }) }, `×${left}`) : el('b', { title: t('points') }, String(p.score)));
       node.classList.toggle('now', p.id === share?.picker);
@@ -126,7 +132,7 @@ export function createConquest({ app, el, avatar, send, get, bar, onTick }) {
     const { fights, cells, cuts, lords } = field();
     const lines = [];
     const fell = fights.filter((f) => f.fell);
-    for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: nameOf(lords[me]) }) : t('castleFell', { name: nameOf(f.owner), lord: nameOf(lords[f.owner]) }));
+    if (field().seats.length > 2) for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: nameOf(lords[me]) }) : t('castleFell', { name: nameOf(f.owner), lord: nameOf(lords[f.owner]) }));
     const mine = fights.find((f) => f.by === me);
     const home = fell.some((f) => f.owner === me);
     const towers = (key) => cells.find((c) => c.key === key)?.towers;
@@ -249,5 +255,5 @@ export function createConquest({ app, el, avatar, send, get, bar, onTick }) {
     show();
   }
 
-  return { counter, goalChip, side, seats, show, step, why, verdict, isWatching, swords: () => icon('swords') };
+  return { counter, helping, goalChip, side, seats, show, step, why, verdict, isWatching, swords: () => icon('swords') };
 }
