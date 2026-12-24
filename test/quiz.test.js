@@ -802,7 +802,7 @@ test('«Захват»: партия целиком, за ход по игре �
   }
   assert.ok(end.field.cells.every((cell) => cell.owner));
   assert.deepEqual(end.players.map((p) => p.place).sort(), [1, 2, 3]);
-  assert.ok(end.players.every((p) => p.score > 0));
+  for (const p of end.players) assert.equal(p.score > 0, end.field.lords[p.id] === undefined, 'у помощника 0, у остальных очки есть');
   a.send({ type: 'lobby' });
   a.send({ type: 'settings', mode: 'shot' });
   const lobby = await a.until((m) => m.phase === 'lobby' && m.settings.mode === 'shot');

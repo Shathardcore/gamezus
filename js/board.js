@@ -295,8 +295,9 @@ export const beaconsOf = (b, id) => Math.min(MAX_BEACONS, keysOf(b, (c) => c.poi
 
 const worth = (c) => (c.castle ? VALUE.castle : VALUE.land);
 
-/** Очки земли, монет и заданий, общие у всей стороны: у хозяина с помощниками или у команды. У команды это среднее на игрока. */
+/** Очки земли, монет и заданий, общие у всей стороны. У команды это среднее на игрока. Проигравший помогает чужой стороне, и у него самого 0. */
 export function landScore(b, id) {
+  if (b.teams ? sideOf(b, id) !== b.teams[id] : lordOf(b, id) !== id) return 0;
   const land = Object.values(b.cells).reduce((n, c) => n + (c.owner && allies(b, c.owner, id) ? worth(c) : 0), 0);
   const sum = land + b.ids.reduce((n, other) => n + (allies(b, other, id) ? b.bonus[other] : 0), 0);
   return b.teams ? Math.round(sum / teamSize(b, lordOf(b, id))) : sum;
