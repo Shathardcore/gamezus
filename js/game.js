@@ -340,8 +340,9 @@ export class Room {
       const taken = new Set(chosen.map((g) => plainName(g.name)));
       const free = () => new Map([...from].filter(([, g]) => !taken.has(plainName(g.name))));
       let found = await this.choose(free(), famous, count);
-      if (found.length < count) { // остальное уже показывали в прошлых партиях
-        for (const id of from.keys()) this.used.delete(id);
+      for (const keep of [0.5, 0]) { // остальное уже показывали в прошлых партиях
+        if (found.length >= count) break;
+        this.forget(from, found.length + Math.floor(from.size * keep));
         for (const g of found) taken.add(plainName(g.name));
         found = [...found, ...await this.choose(free(), famous, count - found.length)];
       }
@@ -457,6 +458,7 @@ export class Room {
     const bank = source === 'world' && !rivalry ? await this.details.world() : await this.details.hits().catch(() => []);
     const pool = new Map();
     this.contenders = this.online().filter((p) => p.games.size);
+    this.progress = null;
     if (rivalry || source === 'ours') {
       for (const p of this.contenders) {
         for (const { id, name, minutes } of p.games.values()) {
@@ -491,9 +493,10 @@ export class Room {
       const { gameId } = this;
       this.series = new Map();
       this.learnSeries(chosen);
+      this.low = Math.min(LOW, Math.floor(pool.size / 3)); // иначе маленькая библиотека вся стоит в очереди и идёт по одному и тому же кругу
       if (endless) this.more = async () => {
         const ahead = [this.round, ...this.queue].filter(Boolean).map((r) => r.answer);
-        const next = await pick(REFILL, ahead);
+        const next = await pick(Math.min(REFILL, Math.ceil(pool.size / 2)), ahead);
         if (gameId !== this.gameId) return;
         this.names = nameList([...ahead.map((g) => ({ name: g.title })), ...next, ...this.names.map((name) => ({ name }))]);
         for (const p of this.online()) this.sendNames(p);
@@ -510,13 +513,28 @@ export class Room {
     this.details.series?.(games.map((g) => g.id)).then((found) => found.forEach((s, id) => series.set(id, s))).catch((e) => console.warn('series', e));
   }
 
-  /** До count игр, которых ещё не было. Когда показано всё, пул начинается заново, кроме игр из ahead. */
+  /** До count игр в случайном порядке. Сначала те, которых ещё не было, потом показанные давнее всего, но не игры из ahead. */
   async take(pool, famous, count, ahead = []) {
-    const chosen = await this.choose(pool, famous, count);
-    if (chosen.length >= Math.min(count, pool.size) || !this.used.size) return chosen;
-    this.used.clear();
-    const repeat = new Set([...chosen, ...ahead].map((g) => g.id));
-    return [...chosen, ...await this.choose(new Map([...pool].filter(([id]) => !repeat.has(id))), famous, count - chosen.length)];
+    const free = (busy) => new Map([...pool].filter(([id]) => !busy.some((g) => g.id === id)));
+    const chosen = await this.choose(free(ahead), famous, count);
+    for (const keep of [0.5, 0]) {
+      const missing = Math.min(count, pool.size) - chosen.length;
+      if (missing <= 0 || !this.used.size) break;
+      this.forget(pool, Math.min(chosen.length + Math.floor(pool.size * keep), pool.size - missing));
+      chosen.push(...await this.choose(free([...chosen, ...ahead]), famous, missing));
+    }
+    const mixed = shuffle(chosen);
+    for (const { id } of mixed) { // used хранит порядок показа
+      this.used.delete(id);
+      this.used.add(id);
+    }
+    return mixed;
+  }
+
+  /** Разрешает снова показывать игры из pool, кроме последних keep: повтор сразу после ответа ничего не стоит угадать. */
+  forget(pool, keep) {
+    const shown = [...this.used].filter((id) => pool.has(id));
+    for (const id of shown.slice(0, Math.max(0, shown.length - keep))) this.used.delete(id);
   }
 
   /** Как take, но только игры, у которых есть понятные ачивки, не выдающие название. */
@@ -528,6 +546,7 @@ export class Room {
       const awards = await this.details.awards(batch.map((g) => g.id));
       for (const g of batch) {
         const clues = cluesOf(awards, g);
+        if (clues.length < needed) pool.delete(g.id); // второй раз не спрашиваем
         if (clues.length < needed || chosen.some((c) => c.id === g.id)) continue;
         if (chosen.length < count) chosen.push({ ...g, clues: shuffle(clues).slice(0, needed) });
         else this.used.delete(g.id); // пригодится в следующей игре
@@ -578,7 +597,19 @@ export class Room {
     return chosen;
   }
 
-  /** Очередь по игрокам по кругу, чтобы тысяча чужих игр не вытеснила твои двадцать. Узнаваемые игры чаще оказываются впереди. */
+  /** По чьим спискам делить игры: по библиотекам, а где угадывают игрока, по верному ответу, чтобы он не был почти всегда один и тот же. */
+  sidesOf(g) {
+    const { mode } = this.settings;
+    const values = mode === 'hours' ? g.owners.map((o) => o.minutes)
+      : mode === 'trophies' && this.progress ? g.owners.map((o) => this.progress.get(o.id)?.get(g.id)?.[0] ?? 0) : null;
+    const best = values && Math.max(...values);
+    return g.owners.filter((_, i) => !values || values[i] === best).map((o) => o.id);
+  }
+
+  /**
+   * Игры берутся из списков игроков примерно поровну, чтобы тысяча чужих не вытеснила твои двадцать. Точного равенства нет:
+   * иначе по прошлым раундам можно вычислить, чья игра последняя. Узнаваемые игры чаще оказываются впереди.
+   */
   order(pool, famous) {
     const lists = new Map();
     for (const g of pool.values()) {
@@ -586,19 +617,28 @@ export class Room {
       const played = g.owners.filter((o) => o.minutes >= 60).length;
       const weight = 1 + 4 * Math.max(0, g.owners.length - 1) + 3 * played + (famous.has(g.id) ? 4 : 0);
       const item = { id: g.id, rank: Math.random() ** (1 / weight) };
-      for (const key of g.owners.length ? g.owners.map((o) => o.id) : ['']) lists.set(key, [...(lists.get(key) ?? []), item]);
+      for (const key of g.owners.length ? this.sidesOf(g) : ['']) {
+        if (!lists.has(key)) lists.set(key, []);
+        lists.get(key).push(item);
+      }
     }
-    const queues = shuffle([...lists.values()].map((list) => list.sort((a, b) => a.rank - b.rank)));
+    const queues = [...lists.values()].map((list) => ({ list: list.sort((a, b) => a.rank - b.rank), taken: 0 }));
     const seen = new Set();
     const order = [];
     while (queues.length) {
-      const queue = queues.shift();
-      let item = queue.pop();
-      while (item && seen.has(item.id)) item = queue.pop();
-      if (!item) continue;
+      const least = Math.min(...queues.map((q) => q.taken));
+      const chances = queues.map((q) => 0.5 ** (q.taken - least)); // чем больше уже взяли, тем реже берём ещё
+      let at = Math.random() * chances.reduce((a, b) => a + b, 0);
+      const queue = queues[Math.max(0, chances.findIndex((c) => (at -= c) < 0))];
+      let item = queue.list.pop();
+      while (item && seen.has(item.id)) item = queue.list.pop();
+      if (!item) {
+        queues.splice(queues.indexOf(queue), 1);
+        continue;
+      }
+      queue.taken++;
       seen.add(item.id);
       order.push(item);
-      queues.push(queue);
     }
     return order;
   }
@@ -665,7 +705,7 @@ export class Room {
     }
     const { duel, endless, rounds } = this.settings;
     const over = endless ? !this.alive().length : duel ? this.alive().length < 2 || this.n >= duelRounds(this.settings.hearts) : this.n >= rounds;
-    if (endless && !over && this.queue.length < LOW) {
+    if (endless && !over && this.queue.length < (this.low ?? LOW)) {
       const { gameId } = this;
       const refill = this.refill();
       if (!this.queue.length) {

@@ -915,3 +915,40 @@ test('рекорды: участие по умолчанию, но не рань
   const data = { records2, public: true };
   assert.equal(make(data).joined(), true);
 });
+
+test('порядок игр: по прошлым раундам не вычислить, чья следующая, но за партию у всех примерно поровну', async () => {
+  const own = (i) => new Map(Array.from({ length: 60 }, (_, k) => [(i + 1) * 1000 + k, { id: (i + 1) * 1000 + k, name: `Игра ${i} ${k}`, minutes: 100 }]));
+  const describe = (id) => ({ id, name: `Игра ${id}`, cover: 'c', shots: ['s'] });
+  const room = new Room('X', { hits: async () => [], games: async (ids) => ids.map(describe) });
+  for (let i = 0; i < 4; i++) room.join({ id: `p${i}`, name: `P${i}`, send() {} }).games = own(i);
+  Object.assign(room.settings, { mode: 'shot', rounds: 20 });
+  let guessed = 0;
+  let asked = 0;
+  for (let match = 0; match < 60; match++) {
+    room.used.clear();
+    await room.prepare();
+    const whose = room.queue.map((r) => Math.floor(r.answer.id / 1000) - 1);
+    const count = [0, 1, 2, 3].map((i) => whose.filter((w) => w === i).length);
+    assert.ok(Math.max(...count) - Math.min(...count) <= 10, count.join());
+    for (let k = 4; k < 20; k++) {
+      const last = [0, 1, 2, 3].map((i) => whose.lastIndexOf(i, k - 1));
+      guessed += last.indexOf(Math.min(...last)) === whose[k]; // ставим на того, кто дольше всех не был
+      asked++;
+    }
+  }
+  assert.ok(guessed / asked < 0.45, `угадано ${guessed / asked}`); // по кругу было бы 1, наугад 0,25
+});
+
+test('порядок игр: в маленькой библиотеке игра не повторяется в соседних партиях, пока есть другие', async () => {
+  const room = new Room('X', { hits: async () => [], games: async (ids) => ids.map((id) => ({ id, name: `Игра ${id}`, cover: 'c', shots: ['s'] })) }, { solo: true });
+  room.join({ id: 'a', name: 'A', send() {} }).games = new Map(Array.from({ length: 25 }, (_, k) => [k + 1, { id: k + 1, name: `Игра ${k}`, minutes: 5 }]));
+  Object.assign(room.settings, { mode: 'shot', rounds: 10 });
+  let before = [];
+  for (let match = 0; match < 12; match++) {
+    await room.prepare();
+    const now = room.queue.map((r) => r.answer.id);
+    assert.equal(new Set(now).size, 10);
+    assert.deepEqual(now.filter((id) => before.includes(id)), []);
+    before = now;
+  }
+});

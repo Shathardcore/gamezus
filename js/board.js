@@ -63,8 +63,11 @@ export function createBoard(ids, teams = null) {
   ids.forEach((id, i) => {
     cells[castles[i]] = { owner: id, castle: true, towers: TOWERS };
   });
-  const kinds = Object.keys(GOALS);
-  const from = Math.floor(Math.random() * kinds.length);
+  let deck = []; // задания раздаются как карты: разные, но по своему чужое не вычислить
+  const deal = () => {
+    if (!deck.length) deck = Object.keys(GOALS);
+    return deck.splice(Math.floor(Math.random() * deck.length), 1)[0];
+  };
   return {
     cells,
     ids: [...ids],
@@ -72,8 +75,8 @@ export function createBoard(ids, teams = null) {
     lords: {}, // чей замок взяли: кому теперь помогает. В команде это уцелевший товарищ, пока такой есть
     fallen: [], // в каком порядке падали замки
     bonus: Object.fromEntries(ids.map((id) => [id, 0])),
-    goals: Object.fromEntries(ids.map((id, i) => {
-      const kind = kinds[(from + i) % kinds.length];
+    goals: Object.fromEntries(ids.map((id) => {
+      const kind = deal();
       return [id, { kind, need: GOALS[kind][ids.length] ?? (kind === 'hold' ? 2 : 1), done: 0 }];
     })),
     turn: 0,
