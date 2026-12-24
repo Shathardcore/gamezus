@@ -1272,7 +1272,7 @@ function board(full) {
       const move = stats.move ? el(stats.move > 0 ? 'small.up' : 'small.down', { 'aria-label': t(stats.move > 0 ? 'up' : 'down', { n: Math.abs(stats.move) }) }, `${stats.move > 0 ? '▲' : '▼'}${Math.abs(stats.move)}`) : null;
       const row = el('tr',
         el('td.place', String(p.place), move),
-        el('th.player', { scope: 'row' }, el('div', avatar(p), full ? nameLines(p, p.team !== null && t(`team${p.team}`)) : el('span.who', el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))))),
+        el('th.player', { scope: 'row' }, el('div', avatar(p), full ? nameLines(p, p.team !== null && t(`team${p.team}`), p.team === null && state.field && conquest.helping(p)) : el('span.who', el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))))),
         el('td.guessed', `${stats.right}/${stats.total}`),
         full ? el('td.bestStreak', String(stats.best)) : el('td.multiplier', times(p.next)),
         full && el('td.avgTime', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
