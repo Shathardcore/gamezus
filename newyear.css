@@ -6,3 +6,7 @@
 .ny-garland { image-rendering: pixelated; }
 .ny-sky, .ny-drifts { width: 100vw; height: 100vh; height: 100dvh; }
 .ny-drifts { z-index: 4; }
+/* Снег под рукой: его можно взять, а ком поверх кнопки берётся раньше кнопки */
+.ny-hand { cursor: grab; }
+.ny-ball * { cursor: grab !important; }
+.ny-hold, .ny-hold * { cursor: grabbing !important; }
