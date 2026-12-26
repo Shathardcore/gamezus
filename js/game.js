@@ -32,6 +32,7 @@ const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный отве
 const FAMOUS = 400;
 const duelRounds = (hearts) => Math.max(30, hearts * 5); // предел дуэли: если все угадывают, сердечки не тают
 const ENDLESS_HEARTS = 3;
+const RUN_MISSES = ENDLESS_HEARTS; // в рекорд из комнаты идут очки до этой ошибки, как в соло «На вылет»
 const REFILL = 20; // бесконечная игра: порция игр про запас
 const LOW = 10; // столько игр впереди, когда пора за следующей порцией
 const TRIES = 3; // попыток ввести название за раунд
@@ -75,7 +76,7 @@ export function sanitizeAvatar(raw) {
 
 const sanitizeSteam = (raw) => (typeof raw === 'string' && /^7656119\d{10}$/.test(raw) ? raw : null);
 
-const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
+const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0, run: { score: 0, rounds: 0, misses: 0 } });
 
 export class Room {
   /** details из steam.js: hits(), world(), games(ids), series(ids), awards(ids), progress(steam, ids) */
@@ -873,6 +874,11 @@ export class Room {
     p.gained = Math.round(p.base * p.multiplier);
     if (this.campaign) p.gained = 0; // там очки даёт земля
     p.score += p.gained;
+    if (s.run.misses < RUN_MISSES) {
+      s.run.score += p.gained;
+      s.run.rounds++;
+      if (!a?.right) s.run.misses++;
+    }
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
     s.marks.push(a?.right ? 'right' : (a?.said ?? null) !== null ? 'wrong' : 'none');
     s.best = Math.max(s.best, s.streak);
@@ -907,6 +913,7 @@ export class Room {
       notice: this.notice,
       me: p.publicId,
       isHost: p.id === this.hostId,
+      run: { score: p.stats.run.score, rounds: p.stats.run.rounds }, // свой счёт для рекорда
       n: this.n,
       players: [...this.players.values()].map((q) => ({
         id: q.publicId,

@@ -1,17 +1,17 @@
-// Рекорды игры одному: что идёт в зачёт и общая таблица. Хранит её посредник (worker/records.js).
+// Рекорды игры одному и в комнате: что идёт в зачёт и общая таблица. Хранит её посредник (worker/records.js).
 // Участвуют все, кто не убрал себя. Вместе с очками уходят имя и аватарка, в том числе из Steam, если игрок их не скрыл.
 import { API } from './config.js';
 import { SOLO_MODES, SOURCES } from './game.js';
 
 const GAME = 'gamezus';
 const MAX_RECORDS = 40; // больше за раз посредник не берёт
-export const RULE = { seconds: 30 }; // в зачёт идёт «На вылет» с этим временем
+export const RULE = { seconds: 30 }; // в зачёт идут «На вылет» и комната с этим временем
 export const HARD_BONUS = 6 / 5;
 
 /** Таблица, куда идёт результат: она у каждого режима своя. null, если партия не в зачёт. Доска: режим:игры:хард:раунды:секунды. */
 export function tableOf(board) {
   const [mode, , , length, seconds] = board.split(':');
-  return length === 'endless' && seconds === String(RULE.seconds) ? mode : null;
+  return TABLES.includes(mode) && length === 'endless' && seconds === String(RULE.seconds) ? mode : null;
 }
 export const TABLES = SOLO_MODES;
 /** Доски посредника, из которых складывается таблица. */

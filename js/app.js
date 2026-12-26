@@ -159,6 +159,7 @@ function enter(connect, name, code = '', { snap = null, back = false } = {}) {
   let first = true;
   link = connect({ id: playerId(), name: name || t('player'), code, snap, back }, {
     state(next, again) {
+      if (next.phase === 'lobby') keepScore(); // ведущий закончил партию раньше
       state = next;
       offline(false);
       if (connect !== solo) rememberSeat({ id: playerId(), name, code: next.code, host: connect === host, at: Date.now() });
@@ -197,7 +198,7 @@ function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 
 function leave(text) {
-  keepEndless();
+  keepScore();
   document.querySelector('dialog')?.close();
   offline(false);
   if (link) forgetSeat();
@@ -212,7 +213,7 @@ function leave(text) {
 }
 
 addEventListener('pagehide', () => {
-  keepEndless();
+  keepScore();
   link?.pause();
 });
 addEventListener('pageshow', (e) => e.persisted && location.reload());
@@ -610,15 +611,12 @@ function lobby(fresh) {
     b.children[2].replaceChildren(same(aboutText(b.dataset.value)));
   }
   $('[data-start]').hidden = !state.isHost;
-  $('[data-wait]').hidden = state.isHost;
-  $('[data-wait]').replaceChildren(same('waitStart', { name: state.players.find((p) => p.host)?.name }));
+  const table = tableNow();
+  const isShared = Boolean(table) && online.joined() && connected();
+  if (isShared) online.seen();
+  const forRecord = table ? (!isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop') : state.solo ? 'notCounted' : TABLES.includes(state.settings.mode) ? 'roomNotCounted' : 'modeNotCounted';
+  $('[data-wait]').replaceChildren(...[!state.isHost && el('span', same('waitStart', { name: state.players.find((p) => p.host)?.name })), el(table ? 'span.counted' : 'span', same(forRecord, RULE))].filter(Boolean));
   if (state.solo) {
-    const table = tableNow();
-    const isShared = Boolean(table) && online.joined() && connected();
-    if (isShared) online.seen();
-    $('[data-wait]').hidden = false;
-    $('[data-wait]').replaceChildren(same(!table ? 'notCounted' : !isShared ? 'counted' : showsSteam() ? 'countedSteam' : 'countedTop', RULE));
-    $('[data-wait]').classList.toggle('counted', Boolean(table));
     $('[data-people]').replaceChildren(...TABLES.map((id) => el('li', el('span.who', same(id)), el('b', bestIn(id) ? String(bestIn(id)) : t('none')))));
     return;
   }
@@ -636,27 +634,29 @@ function teamButton(p) {
   return el(`button.team.t${p.team}`, { type: 'button', 'data-team': p.id, 'aria-label': `${name}. ${t('changeTeam', { name: p.name })}`, onclick: () => send({ type: 'team', id: p.id }) }, name);
 }
 
-// Рекорды одиночной игры (records2: с вводом названий) свои для каждого набора настроек.
-const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', ...(isCalm() ? ['calm', mode === 'clues' ? '' : state.settings.art] : [isEndless() ? 'endless' : state.settings.rounds, state.settings.seconds])].join(':');
+// Рекорды (records2: с вводом названий) свои для каждого набора настроек. Комната идёт на доски «На вылет»: там тоже считаются очки до третьей ошибки.
+const recordKey = (mode) => [mode, state.settings.source, state.settings.hard ? 'hard' : '', ...(isCalm() ? ['calm', mode === 'clues' ? '' : state.settings.art] : [isEndless() || !state.solo ? 'endless' : state.settings.rounds, state.settings.seconds])].join(':');
 /** Таблица, в которую пойдёт партия с нынешними настройками, или null. */
 const tableNow = () => tableOf(recordKey(state.settings.mode));
 const bestIn = (table) => Math.max(0, ...Object.entries(store.get('records2') ?? {}).filter(([board]) => tableOf(board) === table).map(([board, score]) => withBonus(board, score)));
 /** Счёт партии для рекорда: в зачётной на «Хард» он больше. */
 const total = (score) => withBonus(recordKey(state.settings.mode), score);
 const bestNow = () => (tableNow() ? bestIn(tableNow()) : 0);
+/** Очки для рекорда и за сколько раундов они набраны. В комнате их считает ведущий, до третьей ошибки. */
+const myRun = () => (state.solo ? { score: state.players[0].score, rounds: state.players[0].stats.total } : state.run ?? { score: 0, rounds: 0 });
 /** Запоминает счёт, если партия идёт в зачёт и он лучше прежнего с теми же настройками. */
 function saveRecord() {
   if (!tableNow()) return;
   const board = recordKey(state.settings.mode);
-  const [{ score, stats }] = state.players;
+  const { score, rounds } = myRun();
   store.set('lastTable', tableNow()); // с неё откроется таблица на главной
   if (score <= (store.get('records2')?.[board] ?? 0)) return;
   store.set('records2', { ...store.get('records2'), [board]: score });
-  store.set('recordRounds', { ...store.get('recordRounds'), [board]: stats.total });
+  store.set('recordRounds', { ...store.get('recordRounds'), [board]: rounds });
 }
-/** Игру до трёх потерь можно бросить в любой момент: набранное идёт в рекорд. */
-function keepEndless() {
-  if (!state?.solo || !isEndless() || !['loading', 'play', 'reveal'].includes(state.phase)) return;
+/** «На вылет» и комнату можно бросить в любой момент: набранное идёт в рекорд. */
+function keepScore() {
+  if (!state || (state.solo && !isEndless()) || !['loading', 'play', 'reveal'].includes(state.phase)) return;
   saveRecord();
   syncRecords().catch((e) => console.warn('records', e));
 }
@@ -1254,7 +1254,7 @@ function scoreCard() {
       tableNow() && el('div', el('dt', t('record')), el('dd', !best ? t('none') : total(me.score) > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
     el('button.btn.quiet.slim', { type: 'button', onclick: () => {
-      keepEndless();
+      keepScore();
       send({ type: 'lobby' });
     } }, t('endGame')));
 }
@@ -1326,10 +1326,17 @@ function final(fresh) {
       again), playedList());
     return;
   }
+  const score = tableNow() ? total(myRun().score) : 0;
+  const best = bestNow();
+  if (score) {
+    saveRecord();
+    syncRecords().catch((e) => console.warn('records', e));
+  }
+  const note = score > 0 && el('p.lead', t(score >= best ? 'runRecord' : 'runShort', { n: score, left: best - score }));
   const winners = state.players.filter((p) => p.place === 1).map((p) => p.name);
   const team = state.players.find((p) => p.place === 1)?.team ?? null;
   const title = team !== null ? t('teamWins', { name: t(`team${team}`) }) : !isDuel() && !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
-  app.replaceChildren(bar(), el('section.results', el('h1', title), notice, isDuel() && versus(), board(true), state.isHost ? again : el('p', t('waitHost'))), playedList());
+  app.replaceChildren(bar(), el('section.results', el('h1', title), note, notice, isDuel() && versus(), board(true), state.isHost ? again : el('p', t('waitHost'))), playedList());
 }
 
 const playedList = () => el('section.played', el('h2', t('played')), el('ol', state.history.map((g) =>

@@ -869,8 +869,8 @@ test('«Захват» командами: раздача, смена коман
 });
 
 test('рекорды: в зачёт «На вылет» по 30 секунд, таблица у каждого режима, «Хард» умножает на 1,2', () => {
-  assert.deepEqual(['shot:ours::endless:30', 'zoom:hits:hard:endless:30', 'clues:world::endless:30', 'zoom:hits::endless:45', 'shot:ours::10:30', 'shot:hits::calm:mix'].map(tableOf),
-    ['shot', 'zoom', 'clues', null, null, null]);
+  assert.deepEqual(['shot:ours::endless:30', 'zoom:hits:hard:endless:30', 'clues:world::endless:30', 'zoom:hits::endless:45', 'shot:ours::10:30', 'shot:hits::calm:mix', 'hours:ours::endless:30', 'conquest:hits::endless:30'].map(tableOf),
+    ['shot', 'zoom', 'clues', null, null, null, null, null]);
   assert.deepEqual(TABLES, ['shot', 'zoom', 'pixels', 'clues']);
   for (const id of TABLES) assert.deepEqual(boardsOf(id).map(tableOf), Array(6).fill(id));
   assert.deepEqual([withBonus('shot:hits:hard:endless:30', 501), withBonus('shot:hits::endless:30', 501), withBonus('shot:hits:hard:10:30', 501)], [601, 501, 501]);
@@ -964,4 +964,18 @@ test('рекорды: короткий обрыв связи не виден, о
   answers.push(() => new Response('', { status: 429 }));
   await assert.rejects(online.top('shot'), /429/);
   assert.equal(asked, 4);
+});
+
+test('рекорды: в комнате считаются очки до третьей ошибки, каждому свои, как в соло «На вылет»', async (t) => {
+  const { client, room } = await setup(t);
+  const right = [(n) => n > 3, (n) => ![2, 4, 5].includes(n), () => true]; // три ошибки сразу, три к пятому раунду, ни одной
+  const all = right.map((knows, i) => client(`p${i}`, (m, c) => m.phase === 'play' && m.round.mine === null && !m.round.done && c.send({ type: 'answer', n: m.n, ...(knows(m.n) ? { text: room.round.answer.title } : { skip: true }) })));
+  all[0].send({ type: 'settings', source: 'hits', rounds: 10 });
+  all[0].send({ type: 'start' });
+  const ends = await Promise.all(all.map((c) => c.until((m) => m.phase === 'final')));
+  const gained = (i, upTo) => new Map(all[0].all.filter((m) => m.phase === 'reveal' && m.n <= upTo).map((m) => [m.n, m.players[i].gained])).values().reduce((a, b) => a + b, 0);
+  assert.deepEqual(ends.map((m) => m.run.rounds), [3, 5, 10]);
+  assert.deepEqual(ends.map((m) => m.run.score), [0, gained(1, 5), ends[0].players[2].score]);
+  assert.ok(ends[1].run.score < ends[1].players[1].score);
+  assert.ok(ends[2].run.score <= maxScore(10));
 });

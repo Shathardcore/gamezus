@@ -229,7 +229,8 @@ dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - var(--
 .setup > .about { display: none; }
 .crew { display: grid; gap: .875rem; align-content: start; }
 [data-wait] { font-size: .9rem; color: var(--soft); }
-[data-wait].counted { color: var(--green-lit); }
+[data-wait] > span { display: block; }
+[data-wait] .counted { color: var(--green-lit); }
 .people { list-style: none; margin: 0; padding: 0; }
 .people li { display: flex; align-items: center; gap: .75rem; min-height: 3.75rem; border-bottom: .125rem solid var(--panel); }
 .people li > .who { flex: 1; }
