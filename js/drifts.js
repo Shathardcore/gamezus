@@ -77,7 +77,7 @@ export function drifting(layer) {
   const app = document.getElementById('app');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const grain = texture();
-  const toss = tossing(grain, GRAIN, [SNOW.top, SNOW.body, SNOW.low]);
+  const toss = tossing(grain, GRAIN, Object.values(SNOW));
   let throwing; // { ball, target, side, age } пока снеговик замахивается
   const beds = new Map(); // снег каждой панели. По месту на экране, потому что игра перерисовывает панели
   let balls = []; // все комья. У лежащего снизу below пуст, у остальных это ком под ними
@@ -323,7 +323,7 @@ export function drifting(layer) {
     for (const b of balls) {
       if (mine.includes(b) || onTop(b) || !base(b).bed?.seen) continue;
       const far = Math.hypot(ball.x - b.x, ball.y - (b.y - (b.r + ball.r) * 0.84));
-      if (ball.y < b.y && far < Math.max(b.r, ball.r * 0.7) * reach && (!best || far < best.far)) best = { b, far };
+      if (ball.y < b.y && far < Math.max(b.r, ball.r) * reach && (!best || far < best.far)) best = { b, far };
     }
     return best?.b;
   };
