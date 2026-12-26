@@ -295,7 +295,7 @@ const TEXT = {
   close: ['Закрыть', 'Закрити', 'Close'],
   loadingTop: ['Загружаю', 'Завантажую', 'Loading'],
   emptyTop: ['Пока пусто. Займи первое место!', 'Поки порожньо. Займи перше місце!', 'Empty so far. Take first place!'],
-  topFailed: ['Таблица не отвечает. Попробуй позже.', 'Таблиця не відповідає. Спробуй пізніше.', 'The leaderboard is not responding. Try again later.'],
+  topFailed: ['Нет связи с таблицей. Пробую ещё раз.', 'Немає звʼязку з таблицею. Пробую ще раз.', 'Cannot reach the leaderboard. Trying again.'],
   rule: ['«На вылет» по {seconds} секунд. «Хард»: очки {bonus}', '«На виліт» по {seconds} секунд. «Хард»: очки {bonus}', 'Knockout, {seconds} seconds. Hard: points {bonus}'],
   counted: ['Идёт в рекорды', 'Йде в рекорди', 'Counts for records'],
   countedTop: ['Идёт в рекорды. Имя увидят все', 'Йде в рекорди. Імʼя побачать усі', 'Counts for records. Everyone sees your name'],

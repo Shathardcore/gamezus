@@ -679,6 +679,8 @@ const syncRecords = () => (connected() ? online.sync(myCard()) : Promise.resolve
 function openTop() {
   let table = [state?.solo && state.settings.mode, store.get('lastTable')].find((id) => TABLES.includes(id)) ?? TABLES[0];
   let asked = 0;
+  let fails = 0;
+  let retry;
   const tabs = el('div.seg', { role: 'group' });
   const rule = el('p.rule', t('rule', { ...RULE, bonus: times(HARD_BONUS) }));
   const list = el('ol.tops');
@@ -716,10 +718,12 @@ function openTop() {
   /** before: что закончить до запроса. Без него сначала уходят свои новые рекорды. */
   async function load(before) {
     const turn = ++asked;
+    clearTimeout(retry);
     try {
       await (before ?? syncRecords().catch((e) => console.warn('records', e)));
       const { rows, me } = await online.top(table);
       if (turn !== asked) return; // уже выбрали другое
+      fails = 0;
       list.replaceChildren(...rows.map(row));
       list.scrollTop = 0;
       mine.hidden = !me || me.place <= SEEN_ROWS;
@@ -731,6 +735,7 @@ function openTop() {
       list.replaceChildren();
       mine.hidden = true;
       say(t('topFailed'));
+      if (box.isConnected) retry = setTimeout(() => load(online.joined() ? undefined : online.leave()), Math.min(30, 5 * 2 ** fails++) * 1000); // и удаление себя, если оно не дошло
     }
   }
 
@@ -745,6 +750,7 @@ function openTop() {
 
   const box = el('dialog.top', { 'aria-labelledby': 'top', onclose: () => {
     box.remove();
+    clearTimeout(retry);
     if (!online.joined()) return;
     online.seen(); // строка внизу окна прочитана, теперь рекорды можно отправлять
     syncRecords().catch((e) => console.warn('records', e));

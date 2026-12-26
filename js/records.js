@@ -21,11 +21,19 @@ const isHardBoard = (board) => board.split(':')[2] === 'hard';
 /** Счёт в таблице. Хранятся и отправляются обычные очки, множитель за «Хард» посредник прибавляет так же (worker/records.js). */
 export const withBonus = (board, score) => (tableOf(board) && isHardBoard(board) ? Math.round(score * HARD_BONUS) : score);
 
+const AGAIN = [600, 2000]; // паузы перед повторами, когда связи с посредником нет
 async function post(action, body) {
-  // Без заголовка о JSON браузер не шлёт предварительный запрос.
-  const response = await fetch(`${globalThis.API_URL ?? API}/records/${action}`, { method: 'POST', body: JSON.stringify({ game: GAME, ...body }), signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new Error(`records ${response.status}`);
-  return response.json();
+  for (let tries = 0; ; tries++) {
+    try {
+      // Без заголовка о JSON браузер не шлёт предварительный запрос.
+      const response = await fetch(`${globalThis.API_URL ?? API}/records/${action}`, { method: 'POST', body: JSON.stringify({ game: GAME, ...body }), signal: AbortSignal.timeout(10_000) });
+      if (response.ok) return await response.json();
+      throw Object.assign(new Error(`records ${response.status}`), { final: response.status < 500 });
+    } catch (e) {
+      if (e.final || e.name === 'TimeoutError' || tries === AGAIN.length) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, AGAIN[tries]));
+  }
 }
 
 /**

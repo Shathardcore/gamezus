@@ -952,3 +952,16 @@ test('порядок игр: в маленькой библиотеке игра
     before = now;
   }
 });
+
+test('рекорды: короткий обрыв связи не виден, отказ сервера не повторяется', async (t) => {
+  const answers = [() => { throw new TypeError('Failed to fetch'); }, () => new Response('', { status: 503 }), () => Response.json({ rows: [] })];
+  let asked = 0;
+  t.mock.method(globalThis, 'fetch', async () => answers[asked++]());
+  t.mock.method(globalThis, 'setTimeout', (done) => queueMicrotask(done));
+  const online = createRecords({ get: () => null, set() {} }, () => 'a'.repeat(32));
+  assert.deepEqual(await online.top('shot'), { rows: [] });
+  assert.equal(asked, 3);
+  answers.push(() => new Response('', { status: 429 }));
+  await assert.rejects(online.top('shot'), /429/);
+  assert.equal(asked, 4);
+});
