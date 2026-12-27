@@ -2,6 +2,7 @@
 // Часть новогоднего оформления, запускается из js/newyear.js. Правила движения те же, что у Guezus (music-quiz, js/newyear-drifts.js), рисунок свой.
 // Нарисовано точками размера --dot, но место у комьев дробное: шаг в целую точку выглядел бы рывками. Нажатия холст не ловит.
 
+import { hatFor, outfitFor } from './outfits.js';
 import { tossing } from './toss.js';
 
 const DOT = 4; // во столько единиц ниже одна точка рисунка
@@ -537,17 +538,20 @@ export function drifting(layer) {
     }
   };
 
-  const TONES = [SNOW.top, SNOW.body, SNOW.low, SNOW.edge].map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+  const parts = (colors) => colors.map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+  const TONES = parts(Object.values(SNOW));
   /** Ком: круг из точек, свет слева сверху, а неровности поворачиваются вместе с ним. Рисуется заново, только когда вырос или повернулся. */
-  const drawBall = (ball) => {
-    const size = Math.max(3, Math.round((2 * ball.r) / (DOT * unit)));
+  const sizeOf = (ball) => Math.max(3, Math.round((2 * ball.r) / (DOT * unit)));
+  const drawBall = (ball, coat) => {
+    const size = sizeOf(ball);
     const half = size / 2;
     const turns = Math.round(2 * Math.PI * half); // меньше этого поворот на точках не виден
     const pose = ((Math.round((ball.turn / (2 * Math.PI)) * turns) % turns) + turns) % turns;
     ball.skin ??= { canvas: document.createElement('canvas'), shift: [Math.random() * GRAIN, Math.random() * GRAIN] };
     const { skin } = ball;
-    if (skin.size !== size || skin.pose !== pose) {
-      Object.assign(skin, { size, pose });
+    if (skin.size !== size || skin.pose !== pose || skin.coat !== coat) {
+      Object.assign(skin, { size, pose, coat });
+      const tones = coat ? parts(coat) : TONES;
       if (skin.canvas.width !== size) skin.canvas.width = skin.canvas.height = size;
       const brush = skin.canvas.getContext('2d');
       const image = brush.createImageData(size, size);
@@ -563,7 +567,7 @@ export function drifting(layer) {
           if (far > 1) continue;
           const rough = grain[wrap(v * cos - u * sin + skin.shift[1]) * GRAIN + wrap(u * cos + v * sin + skin.shift[0])] - 0.5;
           const light = (u + v * 1.3) / half * 0.62 + far ** 3 * 0.55 + rough * 1.9; // чем больше, тем темнее
-          image.data.set([...TONES[light < 0.12 ? 0 : light < 0.78 ? 1 : light < 1.25 ? 2 : 3], 255], (y * size + x) * 4);
+          image.data.set([...tones[light < 0.12 ? 0 : light < 0.78 ? 1 : light < 1.25 ? 2 : 3], 255], (y * size + x) * 4);
         }
       }
       brush.putImageData(image, 0, 0);
@@ -577,8 +581,8 @@ export function drifting(layer) {
     const steps = Math.max(1, dots(Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y))));
     for (let s = 0; s <= steps; s++) block(from.x + ((to.x - from.x) * s) / steps, from.y + ((to.y - from.y) * s) / steps, thick(s / steps), thick(s / steps), color);
   };
-  /** Из двух и больше комьев получается снеговик: лицо и руки, с трёх ещё и шарф. */
-  const dress = (list) => {
+  /** Из двух и больше комьев получается снеговик: лицо и руки, с трёх ещё и наряд. */
+  const dress = (list, outfit) => {
     const head = list.at(-1);
     const body = list.at(-2);
     const { x, y, r } = head;
@@ -591,19 +595,24 @@ export function drifting(layer) {
       const thick = () => size(b * 0.12);
       line(at, { x: at.x + way.x, y: at.y + way.y }, thick, '#5b4030');
       line(fork, { x: fork.x + side * b * 0.35, y: fork.y + b * 0.1 }, thick, '#5b4030');
+      if (outfit) block(at.x + way.x, at.y + way.y, size(b * 0.3), size(b * 0.3), outfit.mitten);
     }
     if (throwing?.ball === list[0] && throwing.age < WINDUP) {
       const snowball = palm(list[0]);
       drawBall(snowball);
       throwing.skin = snowball.skin;
     }
-    if (list.length > 2) {
+    if (outfit) {
       const s = Math.min(r, b); // шея по меньшему из двух комьев
-      const neck = y + r - s * 0.16;
-      const thick = size(s * 0.32);
-      block(x + s * 0.42, neck + s * 0.5, size(s * 0.32), size(s * 0.9), '#934c5c');
-      block(x, neck, size(s * 1.5), thick, '#d9596b');
-      if (thick > 1) block(x, neck + ((thick - 1) / 2) * DOT * unit, size(s * 1.5), 1, '#934c5c');
+      const neck = y + r - s * 0.1;
+      const long = body.y + b * 0.86 - neck;
+      if (long > 0) block(body.x, neck + long / 2, 1, dots(long), outfit.coat[3]); // застёжка
+      block(x, neck, size(s * 1.3), size(s * 0.26), outfit.collar);
+      const hat = hatFor(outfit, sizeOf(head));
+      const wide = Math.round(sizeOf(head) * DOT * unit * sharp);
+      const point = wide / sizeOf(head);
+      const edge = hat.margin * point;
+      pen.drawImage(hat.canvas, Math.round(Math.round(x * sharp - wide / 2) - edge), Math.round(Math.round(y * sharp - wide / 2) - edge), Math.round(hat.canvas.width * point), Math.round(hat.canvas.width * point));
     }
     // Смотрит туда, где мышка или палец, а при броске прямо на игрока
     const aim = throwing?.ball === list[0] ? { x: 0, y: 0 } : { x: ((before?.x ?? x + 90) - x) / (110 * unit), y: ((before?.y ?? y) - y) / (110 * unit) };
@@ -613,7 +622,8 @@ export function drifting(layer) {
     head.look.x += (aim.x / far - head.look.x) * follow;
     head.look.y += (aim.y / far - head.look.y) * follow;
     const { look } = head;
-    const face = { x: x + look.x * 0.26 * r, y: y + (look.y * 0.24 - 0.04) * r };
+    const loose = outfit ? 0.6 : 1; // под шапкой лицо ниже и двигается меньше
+    const face = { x: x + look.x * 0.26 * loose * r, y: y + (look.y * 0.24 * loose + (outfit ? 0.18 : -0.04)) * r };
     const eye = size(r * 0.2);
     for (const side of [-1, 1]) block(face.x + side * Math.max(0.34 * r, (eye / 2 + 0.6) * DOT * unit), face.y - r * 0.2, eye, eye, '#1d2233');
     const root = { x: face.x, y: face.y + r * 0.14 };
@@ -630,8 +640,9 @@ export function drifting(layer) {
     for (const ball of balls.filter((b) => !b.below).sort((a, b) => flying(a) - flying(b))) {
       if (ball.bed && !ball.bed.seen) continue;
       const list = tower(ball);
-      list.forEach(drawBall);
-      if (list.length > 1) dress(list);
+      const outfit = outfitFor(list.length);
+      list.forEach((b, i) => drawBall(b, i === list.length - 2 ? outfit?.coat : undefined));
+      if (list.length > 1) dress(list, outfit);
     }
     for (const b of bits) block(b.x, b.y, b.size, b.size, SNOW.top);
     toss.draw(pen, sharp, DOT * unit, drawBall);
