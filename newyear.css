@@ -10,3 +10,10 @@
 .ny-hand { cursor: grab; }
 .ny-ball * { cursor: grab !important; }
 .ny-hold, .ny-hold * { cursor: grabbing !important; }
+/* Верёвочка гирлянды. Сверху обрезана по проводу, запас над ним показывается, пока её тянут */
+.ny-cord { position: fixed; z-index: 5; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; clip-path: inset(0 -1rem -6rem); -webkit-tap-highlight-color: transparent; }
+.ny-cord[hidden] { display: none; }
+.ny-cord canvas { position: absolute; left: calc(50% - var(--dot) * 5.5); bottom: 0; width: calc(var(--dot) * 11); height: calc(var(--dot) * 21); image-rendering: pixelated; transition: transform .45s cubic-bezier(.3, 2.2, .5, 1); }
+.ny-cord:hover:not(.held) canvas { transform: translateY(var(--dot)); }
+.ny-cord.held canvas { transition: transform .06s; }
+@media (prefers-reduced-motion: reduce) { .ny-cord canvas { transition: none; } }

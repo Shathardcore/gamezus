@@ -64,6 +64,81 @@ function snowfall() {
   };
 }
 
+// ---------- верёвочка: потянуть или нажать, и гирлянда гаснет или загорается ----------
+
+const CORD = { wide: 11, end: 13, spare: 8 }; // в точках рисунка. end: на какой высоте висит бусина, spare: запас верёвочки, он виден, пока её тянут
+const CORD_NAME = { ru: 'Гирлянда', uk: 'Гірлянда', en: 'String lights' };
+
+function cord(toggled) {
+  const saved = () => { try { return localStorage['gamezus.garland'] !== 'false'; } catch { return true; } };
+  let lit = saved();
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ny-cord';
+  button.setAttribute('role', 'switch');
+  const picture = document.createElement('canvas');
+  picture.width = CORD.wide;
+  picture.height = CORD.spare + CORD.end;
+  const pen = picture.getContext('2d');
+  const paint = (x, y, w, h, color) => {
+    pen.fillStyle = color;
+    pen.fillRect(x, y, w, h);
+  };
+  const middle = (CORD.wide - 1) / 2;
+  const end = picture.height;
+  for (let y = 0; y < end - 4; y++) paint(middle, y, 1, 1, y % 3 ? '#b9a17c' : '#8a7557');
+  paint(middle - 1, end - 5, 3, 4, '#d9596b'); // деревянная бусина
+  paint(middle - 1, end - 5, 1, 2, '#f0949f');
+  paint(middle + 1, end - 4, 1, 3, '#934c5c');
+  paint(middle, end - 1, 1, 1, '#934c5c');
+  button.append(picture);
+  document.documentElement.append(button);
+
+  let dot = 4;
+  let from; // где нажали
+  const pull = (dots) => (picture.style.transform = dots ? `translateY(${dots * dot}px)` : '');
+  button.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    from = e.clientY;
+    button.setPointerCapture(e.pointerId);
+    button.classList.add('held');
+    pull(3);
+  });
+  button.addEventListener('mousedown', (e) => e.preventDefault()); // курсор остаётся в поле ввода
+  button.addEventListener('pointermove', (e) => from !== undefined && pull(Math.min(CORD.spare - 1, Math.max(3, (e.clientY - from) / dot))));
+  const release = () => {
+    from = undefined;
+    button.classList.remove('held');
+    pull(0);
+  };
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('click', (e) => {
+    lit = !lit;
+    try { localStorage['gamezus.garland'] = lit; } catch { /* приватный режим */ }
+    if (!e.detail) { // нажали с клавиатуры
+      pull(3);
+      setTimeout(release, 120);
+    }
+    toggled();
+  });
+  return {
+    lit: () => lit,
+    /** x и y: где верёвочка привязана к проводу, half: сколько места справа и слева, всё в точках рисунка. Без x её нет. */
+    place(size, { x, half } = {}, y) {
+      dot = size;
+      button.hidden = x === undefined;
+      button.setAttribute('aria-checked', String(lit));
+      button.title = CORD_NAME[document.documentElement.lang] ?? CORD_NAME.en;
+      if (button.hidden) return;
+      button.style.left = `${(x + 0.5 - half) * dot}px`;
+      button.style.width = `${half * 2 * dot}px`;
+      button.style.top = `${y * dot}px`;
+      button.style.height = `${(CORD.end - y) * dot}px`;
+    },
+  };
+}
+
 // ---------- гирлянда: одна точка холста на одну точку рисунка, перерисовывается, только когда лампочки мигнули ----------
 
 function garland() {
@@ -71,6 +146,7 @@ function garland() {
   const pen = canvas.getContext('2d');
   let width, dot, top;
   let drawn = '';
+  const string = cord(() => show(performance.now()));
   const resize = () => {
     dot = css(canvas, 'scroll-margin-left');
     top = Math.ceil(css(canvas, 'scroll-margin-top') / dot);
@@ -82,28 +158,48 @@ function garland() {
   };
   resize();
   addEventListener('resize', resize);
-  return (now) => {
+  /** Верёвочка висит в просвете шапки, ближе к правому краю, чтобы не закрывать надписи и кнопки. */
+  const gap = (busy) => {
+    let right = width;
+    for (const [from, to] of [...busy, [-9, 0]].sort((a, b) => b[1] - a[1])) {
+      const room = right - to;
+      if (right < width && room >= 4.5) {
+        const back = Math.min(CORD.wide / 2 + 1, room / 2);
+        return { x: Math.round(right - back - 0.5), half: Math.min(CORD.wide / 2, back + 2) };
+      }
+      right = Math.min(right, from);
+    }
+    return undefined;
+  };
+  const show = (now) => {
     const home = document.querySelector('.backdrop') ?? document.documentElement;
     if (canvas.parentNode !== home) home.append(canvas);
-    const beat = calm.matches ? 0 : Math.floor(now / 900);
+    const on = string.lit();
+    const beat = calm.matches || !on ? 0 : Math.floor(now / 900);
     // Под надписями и кнопками шапки лампочки не горят, чтобы не мешать читать
     const busy = [...document.querySelectorAll('.bar > *, .strip > *')].map((node) => node.getBoundingClientRect()).filter((box) => box.width).map((box) => [box.left / dot - 3, box.right / dot + 1]);
-    const state = `${beat} ${innerHeight < 500} ${busy}`;
+    const state = `${beat} ${on} ${document.documentElement.lang} ${innerHeight < 500} ${busy}`;
     if (state === drawn) return;
     drawn = state;
     pen.clearRect(0, 0, width, canvas.height);
-    if (innerHeight < 500) return; // в телефоне боком у верхнего края места нет
+    if (innerHeight < 500) { // в телефоне боком у верхнего края места нет
+      string.place(dot);
+      return;
+    }
     const spans = Math.max(2, Math.round(width / 46));
     const span = width / spans;
     const sag = innerWidth < 640 ? 3 : 6;
     const line = (x) => top + Math.round(4 * ((x / span) % 1) * (1 - ((x / span) % 1)) * sag);
     pen.fillStyle = WIRE;
     for (let x = 0; x < width; x++) pen.fillRect(x, line(x), 1, 1);
+    const at = gap(busy);
+    string.place(dot, at, at && line(at.x));
     const every = innerWidth < 640 ? 9 : 8;
     for (let n = 0, x = 4; x < width - 2; n++, x += every) {
       if (busy.some(([from, to]) => x > from && x < to)) continue;
+      if (at && Math.abs(x + 0.5 - at.x) < 3) continue; // здесь висит верёвочка
       const y = line(x);
-      const lit = calm.matches || (n + beat) % 4 !== 0;
+      const lit = on && (calm.matches || (n + beat) % 4 !== 0);
       pen.fillStyle = WIRE;
       pen.fillRect(x, y + 1, 2, 1);
       pen.globalAlpha = lit ? 1 : 0.35;
@@ -119,6 +215,7 @@ function garland() {
       pen.globalAlpha = 1;
     }
   };
+  return show;
 }
 
 if (NEW_YEAR) {
