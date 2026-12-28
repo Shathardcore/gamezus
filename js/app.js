@@ -860,6 +860,11 @@ function loadPicture(n, url) {
   image.src = url;
 }
 
+// Меню картинки открыло бы её целиком, а в адресе виден номер игры. Поэтому до ответа меню закрыто, а нажатия картинка не ловит (style.css).
+app.addEventListener('contextmenu', (e) => {
+  if (state?.phase === 'play' && e.target.closest('.frame')) e.preventDefault();
+});
+
 const CLUE_TIMES = [0, 0.25, 0.5]; // доля раунда, когда открывается каждая из трёх ачивок
 
 /** Ачивки, которые открываются по очереди. */

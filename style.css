@@ -248,6 +248,8 @@ dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - var(--
 .frame { flex: 0 1 auto; min-height: 8rem; position: relative; overflow: hidden; aspect-ratio: 16 / 9; max-height: max(12.5rem, min(58dvh, 100dvh - 25.75rem)); width: 100%; background: var(--deep); display: grid; place-items: center; }
 .frame :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .frame canvas { image-rendering: pixelated; }
+.on-play .frame { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.on-play .frame :is(img, canvas) { pointer-events: none; } /* до ответа картинку не открыть отдельно и не утащить */
 .frame canvas.smooth { image-rendering: auto; }
 .frame.zoom img { transition: transform .6s cubic-bezier(.3,.5,.4,1); }
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: .25rem; height: .75rem; }
