@@ -979,3 +979,39 @@ test('рекорды: в комнате считаются очки до тре�
   assert.ok(ends[1].run.score < ends[1].players[1].score);
   assert.ok(ends[2].run.score <= maxScore(10));
 });
+
+test('отбор «от 1 ч»: в игру идут только игры, где кто-то наиграл от часа', async (t) => {
+  const { client, room } = await setup(t);
+  const [a, b, c] = ['anna', 'boris', 'vera'].map((id, i) => client(id, answerWith(i)));
+  a.send({ type: 'library', games: [...library(1, 12, 60), ...library(100, 40, 59)] });
+  b.send({ type: 'library', games: [...library(1, 6, 5), ...library(200, 6, 300), ...library(300, 40, 0)] });
+  c.send({ type: 'library', games: library(1000, 30, 10) }); // это и хиты, но наиграно мало
+  const fit = (id) => id <= 12 || (id >= 200 && id < 206);
+  for (const mode of ['shot', 'pixels', 'hours', 'clues']) {
+    a.send({ type: 'settings', mode, source: 'ours', played: true, rounds: 5 });
+    a.send({ type: 'start' });
+    const end = await a.until((m) => m.phase === 'final' && m.settings.mode === mode);
+    assert.equal(end.history.length, 5);
+    assert.ok(end.history.every((h) => fit(h.id)), `${mode}: ${end.history.map((h) => h.id)}`);
+    if (mode === 'shot') assert.ok(a.names.includes('Game 310')); // подсказки отбор не выдают
+    a.send({ type: 'again' });
+    room.toLobby();
+  }
+  a.send({ type: 'settings', mode: FIELD });
+  assert.equal(await room.prepare(), null);
+  const asked = [...room.queue, ...room.spares].map((r) => r.answer.id);
+  assert.ok(asked.every((id) => fit(id) || id >= 1030), String(asked)); // хиты вместо недостающих, но не те, где наиграно мало
+});
+
+test('отбор «от 1 ч»: игр не хватило, есть объяснение; на готовый список он не действует', async (t) => {
+  const { client } = await setup(t, { solo: true });
+  const a = client('anna', answerWith(0));
+  a.send({ type: 'library', games: [...library(1, 3, 90), ...library(50, 30, 20)] });
+  a.send({ type: 'settings', mode: 'shot', source: 'ours', played: true, rounds: 5 });
+  a.send({ type: 'start' });
+  const back = await a.until((m) => m.phase === 'lobby' && m.notice);
+  assert.equal(back.notice.key, 'needPlayed');
+  a.send({ type: 'settings', source: 'hits' });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.phase === 'final')).history.length, 5);
+});

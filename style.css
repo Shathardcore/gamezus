@@ -224,6 +224,14 @@ dialog.top { width: min(34rem, 100vw - 2rem); height: min(42rem, 100dvh - var(--
 .knockout b { font: 400 .85rem/1 var(--head); color: var(--soft); }
 .knockout:hover:not(:disabled) { background: var(--raised); }
 .knockout[aria-checked=true] b { color: var(--text); }
+/* Отбор по времени: включён, значит закрашен, как выбранная клавиша рядом */
+.timed { padding-inline: .625rem .75rem; }
+.timed i { width: 1.25rem; opacity: .6; }
+.timed[aria-checked=true] { background: var(--sand); }
+.timed[aria-checked=true]:hover:not(:disabled) { background: var(--sand); }
+.timed[aria-checked=true] b { color: var(--deep); }
+.timed[aria-checked=true] i { opacity: 1; }
+.timed.off { opacity: .45; }
 .knockout:active:not(:disabled) i { transform: scale(.88); }
 .start { min-height: 3.875rem; font-size: 1.1rem; }
 .setup > .about { display: none; }
@@ -693,6 +701,11 @@ dd { margin: 0; font-weight: 600; text-align: right; }
   .mode > b { font-size: clamp(.58rem, 2.7vw, .72rem); align-self: center; margin: 0; overflow-wrap: anywhere; }
   .mode > span { display: none; }
   .setup > .about { display: block; min-height: 2.7em; font-size: .82rem; line-height: 1.35; color: var(--soft); }
+}
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  .timed { padding-inline: .375rem; }
+  .timed i { display: none; }
+  .setup .seg [data-value=ours] { flex-shrink: 0; min-width: 2.75rem; }
 }
 @media (max-width: 640px) and (max-height: 640px) {
   .sheet .lead, .setup h2 { display: none; }

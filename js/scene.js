@@ -7,6 +7,8 @@ const SKY = ['#262d42', '#2e3650', '#3a4260', '#4d4f70', '#6b607d', '#8f7584', '
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const TV = ['....k......k....', '.....k....k.....', '......k..k......', 'kkkkkkkkkkkkkkkk', 'kwwwwwwwwwwwwwwk', 'kw..........wwwk', 'kw..........wrwk', 'kw..........wwwk', 'kw..........wywk', 'kw..........wwwk', 'kw..........wwwk', 'kwwwwwwwwwwwwwwk', 'kkkkkkkkkkkkkkkk', '..kk........kk..'];
 const TV_INK = { k: '#1d2233', w: '#7c5f5c', r: '#d98b8f', y: '#e6c48c' };
+// Жёлтый картридж на снегу у телевизора
+const CART = { rows: ['.yyyyyyyyy.', 'yhyhyhyhyyd', 'ykkkkkkkkyd', 'ykpppbbbkyd', 'ykpwpbwbkyd', 'ykpppbbbkyd', 'ykkkkkkkkyd', 'yyyyyyyyyyd', '.ydddddddd.'], paint: { y: '#e8b93f', h: '#f8dd82', d: '#a97a2c', k: '#1d2233', p: '#c4505a', b: '#4f8fb0', w: '#f7f4ea' } };
 // Кадры на экране телевизора: небо, земля, герой.
 const SHOWS = [['#8db4d3', '#5d875f', '#d98b8f'], ['#b6a3d6', '#7a659f', '#e6c48c'], ['#e2a37a', '#96525f', '#9cc29a']];
 // Краски земли, леса и озера. snow есть только зимой: им присыпаны горы, ёлки и телевизор.
@@ -118,9 +120,9 @@ const SECRET_PAUSE_MS = 2000; // после такой паузы счёт на�
 
 /**
  * Живая картина. Возвращает узел холста: пока его нет на странице, он не перерисовывается.
- * Пасхалка: щелчок по телевизору переключает канал, пятый подряд зовёт onSecret.
+ * Пасхалки: щелчок по телевизору переключает канал, по картриджу подбрасывает его. Пятый подряд зовёт secrets.tv или secrets.cartridge.
  */
-export function createScene(onSecret) {
+export function createScene(secrets) {
   const canvas = document.createElement('canvas');
   const pen = canvas.getContext('2d');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -132,12 +134,20 @@ export function createScene(onSecret) {
   let channel = 0;
   let snow = false;
   let clicks = 0;
+  let clicked = '';
+  let hopped = false;
   let clickedAt = 0;
 
   function tvPlace() {
     const floor = Math.round(canvas.height * 0.84) + 6;
     return { left: center - 8, top: floor - TV.length, floor };
   }
+
+  const cartPlace = () => {
+    const { floor } = tvPlace();
+    if (innerWidth <= 640) return { left: Math.max(1, center - 56), top: floor - 8 }; // на телефоне ниже телевизора места нет
+    return { left: center - 26, top: Math.min(floor + 3, canvas.height - 14) };
+  };
 
   function draw() {
     if (!still) return;
@@ -166,6 +176,10 @@ export function createScene(onSecret) {
       pen.fillStyle = ['#1d2233', '#8a8fae', '#e9e2d0'][Math.floor(chance(i + clicks * 61) * 3)];
       pen.fillRect(left + 2 + (i % 10), top + 5 + Math.floor(i / 10), 1, 1);
     }
+    const cart = cartPlace();
+    pen.fillStyle = LAND.speck; // тень
+    pen.fillRect(cart.left + 1, cart.top + CART.rows.length, 11, 1);
+    stamp(pen, CART, cart.left, cart.top - (hopped ? 2 : 0));
     crowd.forEach((one, i) => {
       const x = center + [-40, -24, 12, 28][i];
       if (x + 12 > w) return; // на узком экране крайний не помещается
@@ -196,20 +210,24 @@ export function createScene(onSecret) {
     const area = canvas.getBoundingClientRect();
     const x = (e.clientX - area.left) * canvas.width / area.width;
     const y = (e.clientY - area.top) * canvas.height / area.height;
-    const { left, top } = tvPlace();
-    if (x < left || x >= left + TV[0].length || y < top || y >= top + TV.length) return;
-    clicks = e.timeStamp - clickedAt > SECRET_PAUSE_MS ? 1 : clicks + 1;
+    const on = ({ left, top }, rows, spare = 0) => x >= left - spare && x < left + rows[0].length + spare && y >= top - spare && y < top + rows.length + spare;
+    const thing = on(tvPlace(), TV) ? 'tv' : on(cartPlace(), CART.rows, 2) ? 'cartridge' : ''; // картридж мелкий, вокруг него есть запас для пальца
+    if (!thing) return;
+    clicks = thing !== clicked || e.timeStamp - clickedAt > SECRET_PAUSE_MS ? 1 : clicks + 1;
+    clicked = thing;
     clickedAt = e.timeStamp;
-    channel++;
-    snow = true;
+    if (thing === 'tv') {
+      channel++;
+      snow = true;
+    } else hopped = true;
     draw();
     setTimeout(() => {
-      snow = false;
+      snow = hopped = false;
       draw();
     }, 120);
     if (clicks < SECRET_CLICKS) return;
     clicks = 0;
-    onSecret();
+    secrets[thing]();
   });
   setInterval(() => {
     if (!canvas.isConnected || document.hidden || calm.matches) return;

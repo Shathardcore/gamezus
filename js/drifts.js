@@ -538,20 +538,18 @@ export function drifting(layer) {
     }
   };
 
-  const parts = (colors) => colors.map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
-  const TONES = parts(Object.values(SNOW));
+  const TONES = Object.values(SNOW).map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
   /** Ком: круг из точек, свет слева сверху, а неровности поворачиваются вместе с ним. Рисуется заново, только когда вырос или повернулся. */
   const sizeOf = (ball) => Math.max(3, Math.round((2 * ball.r) / (DOT * unit)));
-  const drawBall = (ball, coat) => {
+  const drawBall = (ball) => {
     const size = sizeOf(ball);
     const half = size / 2;
     const turns = Math.round(2 * Math.PI * half); // меньше этого поворот на точках не виден
     const pose = ((Math.round((ball.turn / (2 * Math.PI)) * turns) % turns) + turns) % turns;
     ball.skin ??= { canvas: document.createElement('canvas'), shift: [Math.random() * GRAIN, Math.random() * GRAIN] };
     const { skin } = ball;
-    if (skin.size !== size || skin.pose !== pose || skin.coat !== coat) {
-      Object.assign(skin, { size, pose, coat });
-      const tones = coat ? parts(coat) : TONES;
+    if (skin.size !== size || skin.pose !== pose) {
+      Object.assign(skin, { size, pose });
       if (skin.canvas.width !== size) skin.canvas.width = skin.canvas.height = size;
       const brush = skin.canvas.getContext('2d');
       const image = brush.createImageData(size, size);
@@ -567,7 +565,7 @@ export function drifting(layer) {
           if (far > 1) continue;
           const rough = grain[wrap(v * cos - u * sin + skin.shift[1]) * GRAIN + wrap(u * cos + v * sin + skin.shift[0])] - 0.5;
           const light = (u + v * 1.3) / half * 0.62 + far ** 3 * 0.55 + rough * 1.9; // чем больше, тем темнее
-          image.data.set([...tones[light < 0.12 ? 0 : light < 0.78 ? 1 : light < 1.25 ? 2 : 3], 255], (y * size + x) * 4);
+          image.data.set([...TONES[light < 0.12 ? 0 : light < 0.78 ? 1 : light < 1.25 ? 2 : 3], 255], (y * size + x) * 4);
         }
       }
       brush.putImageData(image, 0, 0);
@@ -580,6 +578,28 @@ export function drifting(layer) {
   const line = (from, to, thick, color) => {
     const steps = Math.max(1, dots(Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y))));
     for (let s = 0; s <= steps; s++) block(from.x + ((to.x - from.x) * s) / steps, from.y + ((to.y - from.y) * s) / steps, thick(s / steps), thick(s / steps), color);
+  };
+  /** Шарф вокруг шеи: посередине провисает, концы свисают чуть правее середины. Полосы шириной в две точки и больше. */
+  const scarf = (x, y, s, [one, two, dark]) => {
+    const dot = DOT * unit;
+    const wide = Math.max(3, dots(s * 1.5));
+    const high = Math.max(2, dots(s * 0.34));
+    const step = Math.max(2, Math.round(s * 0.24 / dot));
+    const left = x - (wide * dot) / 2;
+    const top = y - (high * dot) / 2;
+    for (const [at, length] of [[0.72, 0.62], [0.5, 0.9]]) { // два конца с бахромой, правый короче
+      const end = Math.max(2, dots(s * 0.3));
+      const long = Math.max(2, dots(s * length));
+      const from = left + Math.round(wide * at) * dot;
+      for (let j = 0; j < long; j++) paint(from, top + (high + j) * dot, end, 1, Math.floor(j / step) % 2 ? two : one);
+      if (end > 2) paint(from + (end - 1) * dot, top + high * dot, 1, long, dark);
+      for (let i = 0; i < end; i += 2) paint(from + i * dot, top + (high + long) * dot, 1, 1, one);
+    }
+    for (let i = 0; i < wide; i++) {
+      const sag = Math.round(high * 0.45 * (1 - ((i + 0.5) / wide * 2 - 1) ** 2));
+      paint(left + i * dot, top + sag * dot, 1, high, Math.floor(i / step) % 2 ? two : one);
+      if (high > 2) paint(left + i * dot, top + (sag + high - 1) * dot, 1, 1, dark);
+    }
   };
   /** Из двух и больше комьев получается снеговик: лицо и руки, с трёх ещё и наряд. */
   const dress = (list, outfit) => {
@@ -595,7 +615,6 @@ export function drifting(layer) {
       const thick = () => size(b * 0.12);
       line(at, { x: at.x + way.x, y: at.y + way.y }, thick, '#5b4030');
       line(fork, { x: fork.x + side * b * 0.35, y: fork.y + b * 0.1 }, thick, '#5b4030');
-      if (outfit) block(at.x + way.x, at.y + way.y, size(b * 0.3), size(b * 0.3), outfit.mitten);
     }
     if (throwing?.ball === list[0] && throwing.age < WINDUP) {
       const snowball = palm(list[0]);
@@ -604,10 +623,7 @@ export function drifting(layer) {
     }
     if (outfit) {
       const s = Math.min(r, b); // шея по меньшему из двух комьев
-      const neck = y + r - s * 0.1;
-      const long = body.y + b * 0.86 - neck;
-      if (long > 0) block(body.x, neck + long / 2, 1, dots(long), outfit.coat[3]); // застёжка
-      block(x, neck, size(s * 1.3), size(s * 0.26), outfit.collar);
+      scarf(x, y + r - s * 0.1, s, outfit.scarf);
       const hat = hatFor(outfit, sizeOf(head));
       const wide = Math.round(sizeOf(head) * DOT * unit * sharp);
       const point = wide / sizeOf(head);
@@ -641,7 +657,7 @@ export function drifting(layer) {
       if (ball.bed && !ball.bed.seen) continue;
       const list = tower(ball);
       const outfit = outfitFor(list.length);
-      list.forEach((b, i) => drawBall(b, i === list.length - 2 ? outfit?.coat : undefined));
+      list.forEach((b) => drawBall(b));
       if (list.length > 1) dress(list, outfit);
     }
     for (const b of bits) block(b.x, b.y, b.size, b.size, SNOW.top);

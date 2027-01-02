@@ -19,6 +19,7 @@ export const MAX_PLAYERS = 8;
 export const SPRITES = 12;
 const MAX_GAMES = 5000;
 const MIN_GAMES = 4;
+const PLAYED = 60; // минут: меньше этого игра почти не знакома
 const MIN_OWNERS = 3; // вдвоём «Кто наиграл больше» и «У кого больше ачивок» решаются без догадок
 const CLUES = 3; // ачивок на раунд
 export const PACES = ['rounds', 'endless', 'calm']; // игра одному: по раундам, на время до трёх потерь, без таймера с подсказкой за ошибку
@@ -84,7 +85,7 @@ export class Room {
     Object.assign(this, { code, details, loadMs, revealMs, holdMs, fieldTimes, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'shot', source: 'ours', hard: false, duel: false, endless: false, calm: false, art: 'mix', rounds: 10, hearts: 3, seconds: 30, teams: 0 };
+    this.settings = { mode: 'shot', source: 'ours', played: false, hard: false, duel: false, endless: false, calm: false, art: 'mix', rounds: 10, hearts: 3, seconds: 30, teams: 0 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -243,6 +244,7 @@ export class Room {
         if (!host || this.phase !== 'lobby') return;
         if (MODES.includes(msg.mode) && !(this.solo && !SOLO_MODES.includes(msg.mode))) this.setMode(msg.mode);
         if (SOURCES.includes(msg.source)) this.settings.source = msg.source;
+        if (typeof msg.played === 'boolean') this.settings.played = msg.played;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
         if (PACES.includes(msg.pace) && this.solo) {
@@ -329,13 +331,15 @@ export class Room {
   }
 
   /** Вопросы на всю партию: за ход по игре из библиотеки каждого. У кого своих игр мало, за того вопрос из готового списка. */
-  async prepareField(pool, bank, famous) {
+  async prepareField(pool, all, bank, famous) {
     const seats = this.online();
     const problem = this.fieldProblem();
     if (problem) return problem;
     const turns = turnsFor(seats.length);
     const own = this.settings.source === 'ours';
-    const common = own ? new Map(bank.map((g) => [g.id, { id: g.id, name: g.name, owners: pool.get(g.id)?.owners ?? [] }])) : pool;
+    const played = this.onlyPlayed();
+    const unplayed = new Set(all.filter((g) => own && !pool.has(g.id)).map((g) => g.id)); // отобранные не должны вернуться из хитов
+    const common = own ? new Map(bank.filter((g) => !unplayed.has(g.id)).map((g) => [g.id, { id: g.id, name: g.name, owners: pool.get(g.id)?.owners ?? [] }])) : pool;
     const chosen = [];
     const pick = async (from, count) => {
       const taken = new Set(chosen.map((g) => plainName(g.name)));
@@ -352,7 +356,7 @@ export class Room {
     };
     const lists = [];
     for (const p of seats) {
-      const mine = own ? await pick(new Map([...pool].filter(([, g]) => g.owners.some((o) => o.id === p.id))), turns) : [];
+      const mine = own ? await pick(new Map([...pool].filter(([, g]) => g.owners.some((o) => o.id === p.id && (!played || o.minutes >= PLAYED)))), turns) : [];
       lists.push([...mine, ...await pick(common, turns - mine.length)]);
     }
     if (lists.some((list) => list.length < turns)) return { key: 'noPictures' };
@@ -361,7 +365,7 @@ export class Room {
     await this.moreSpares();
     const rounds = await Promise.all(lists.map((list) => this.fieldRounds(shuffle(list))));
     this.queue = Array.from({ length: turns }, (_, i) => shuffle(rounds.map((list) => list[i]))).flat();
-    this.names = nameList([...chosen, ...bank, ...pool.values()]);
+    this.names = nameList([...chosen, ...bank, ...all]);
     this.series = new Map();
     this.learnSeries(chosen);
     const teams = this.inTeams() ? Object.fromEntries(seats.map((p) => [p.id, p.team])) : null;
@@ -448,6 +452,12 @@ export class Room {
 
   // ---------- выбор игр ----------
 
+  /** Отбор «от 1 ч» работает только с библиотеками: у готовых списков времени нет. */
+  onlyPlayed() {
+    const { played, source, mode } = this.settings;
+    return played && (source === 'ours' || isRivalry(mode));
+  }
+
   /** Собирает раунды на всю игру. Возвращает причину, если играть не во что. */
   async prepare() {
     const { mode, source, endless } = this.settings;
@@ -469,13 +479,16 @@ export class Room {
       }
     } else for (const { id, name } of bank) pool.set(id, { id, name, owners: [] });
 
+    const all = [...pool.values()]; // в подсказках остаются все игры, иначе отбор сузил бы ответ
+    if (this.onlyPlayed()) for (const [id, g] of pool) if (!g.owners.some((o) => o.minutes >= PLAYED)) pool.delete(id);
     if (mode === FIELD) {
       this.bank = new Map(bank.map((g) => [g.id, g]));
-      return this.prepareField(pool, bank, new Set(bank.slice(0, FAMOUS).map((g) => g.id)));
+      return this.prepareField(pool, all, bank, new Set(bank.slice(0, FAMOUS).map((g) => g.id)));
     }
     if (rivalry && this.contenders.length < MIN_OWNERS) return { key: 'needOwners', n: MIN_OWNERS };
     if (rivalry) for (const [id, g] of pool) if (!g.owners.some((o) => o.minutes)) pool.delete(id);
     if (mode === 'clues') for (const id of pool.keys()) if (id < 0) pool.delete(id); // у игр не из Steam ачивок нет
+    if (pool.size < MIN_GAMES && this.onlyPlayed()) return { key: 'needPlayed' };
     if (pool.size < MIN_GAMES) return { key: mode === 'hours' ? 'needHours' : 'needGames', n: MIN_GAMES };
 
     this.bank = new Map(bank.map((g) => [g.id, g]));
@@ -490,7 +503,7 @@ export class Room {
     this.queue = chosen.map(toRound);
     if (!this.queue.length) return { key: mode === 'clues' ? 'noClues' : 'noPictures' };
     if (!rivalry) {
-      this.names = nameList([...chosen, ...bank, ...pool.values()]);
+      this.names = nameList([...chosen, ...bank, ...all]);
       const { gameId } = this;
       this.series = new Map();
       this.learnSeries(chosen);
@@ -604,7 +617,7 @@ export class Room {
     const values = mode === 'hours' ? g.owners.map((o) => o.minutes)
       : mode === 'trophies' && this.progress ? g.owners.map((o) => this.progress.get(o.id)?.get(g.id)?.[0] ?? 0) : null;
     const best = values && Math.max(...values);
-    return g.owners.filter((_, i) => !values || values[i] === best).map((o) => o.id);
+    return g.owners.filter((o, i) => (values ? values[i] === best : !this.onlyPlayed() || o.minutes >= PLAYED)).map((o) => o.id);
   }
 
   /**
@@ -615,7 +628,7 @@ export class Room {
     const lists = new Map();
     for (const g of pool.values()) {
       if (this.used.has(g.id)) continue;
-      const played = g.owners.filter((o) => o.minutes >= 60).length;
+      const played = g.owners.filter((o) => o.minutes >= PLAYED).length;
       const weight = 1 + 4 * Math.max(0, g.owners.length - 1) + 3 * played + (famous.has(g.id) ? 4 : 0);
       const item = { id: g.id, rank: Math.random() ** (1 / weight) };
       for (const key of g.owners.length ? this.sidesOf(g) : ['']) {

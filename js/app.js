@@ -281,7 +281,8 @@ function goHome() {
 }
 
 const GUEZUS = 'https://shathardcore.github.io/music-quiz/'; // вторая игра: пять щелчков по телевизору
-const backdrop = el('div.backdrop', { 'aria-hidden': 'true' }, createScene(() => location.assign(GUEZUS)));
+const PARTEZUS = 'https://shathardcore.github.io/partezus/'; // третий сайт: пять щелчков по жёлтому картриджу
+const backdrop = el('div.backdrop', { 'aria-hidden': 'true' }, createScene({ tv: () => location.assign(GUEZUS), cartridge: () => location.assign(PARTEZUS) }));
 
 function cover(...content) {
   clearInterval(ticker);
@@ -561,10 +562,14 @@ function lobby(fresh) {
           // Строк всегда поровну и одной высоты: что ни выбери, ничего не сдвигается.
           el('div.picks-list',
             settingRow('hard', same('difficulty'), segment('hard', [false, true], (hard) => same(hard ? 'hardAbout' : 'normal'))),
-            settingRow('source', same('source'), segment('source', SOURCES.filter((id) => id !== 'world' || connected()), (id) => same(id === 'ours' && state.solo ? 'mine' : id))),
+            settingRow('source', same('source'), segment('source', SOURCES.filter((id) => id !== 'world' || connected()), (id) => same(id === 'ours' && state.solo ? 'mine' : id)),
+              el('button.knockout.timed', { type: 'button', role: 'switch', title: t('playedAbout'), 'aria-label': t('playedAbout'), onclick: () => {
+                if (!state.settings.played) toast(t('playedAbout'));
+                send({ type: 'settings', played: !state.settings.played });
+              } }, drawing('i', modeIcon('hours')), el('b', same('fromHour')))),
             settingRow('length', '', segment('rounds', ROUNDS), segment('hearts', HEARTS), !state.solo && segment('teams', [0, ...Object.keys(TEAMS).map(Number)], (n) => (n ? String(n) : same('noTeams'))), state.solo
               ? el('div.seg.still', { 'data-lives': '', role: 'img', 'aria-label': '3' }, [1, 2, 3].map(() => drawing('i', heartSvg(true))))
-              : el('button.knockout', { type: 'button', role: 'switch', title: t('duelAbout'), onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', same('duel')))),
+              : el('button.knockout', { 'data-duel': '', type: 'button', role: 'switch', title: t('duelAbout'), onclick: () => send({ type: 'settings', duel: !state.settings.duel }) }, el('i', { 'aria-hidden': 'true' }), el('b', same('duel')))),
             settingRow('extra', '', segment('seconds', SECONDS), segment('art', ARTS, same), el('div.seg.still', { 'data-clues': '' }, same('onlyAchievements')))),
           el('button.btn.start', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, same('start')),
           el('p', { 'data-wait': '' }),
@@ -585,6 +590,11 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String(String(chosen[set]) === value));
     b.disabled = !state.isHost || (rivalry && ['source', 'hard'].includes(set));
   }
+  const played = $('.timed');
+  const timed = chosen.source === 'ours'; // у готовых списков времени в игре нет
+  played.classList.toggle('off', !timed);
+  played.disabled = !state.isHost || !timed;
+  played.setAttribute('aria-checked', String(timed && Boolean(state.settings.played)));
   const show = (selector, on) => ($(selector).closest('.seg').hidden = !on);
   $('[data-row=length] > span').replaceChildren(same(isField() ? 'teams' : isDuel() || isEndless() ? 'hearts' : 'rounds'));
   show('[data-set=rounds]', !isDuel() && !isEndless() && !isField());
@@ -600,7 +610,7 @@ function lobby(fresh) {
     for (const p of app.querySelectorAll('[data-about]')) p.classList.toggle('on', p.dataset.about === pace());
   } else {
     show('[data-set=teams]', isField());
-    const duel = $('.knockout');
+    const duel = $('[data-duel]');
     duel.hidden = isField();
     duel.setAttribute('aria-checked', String(isDuel()));
     duel.disabled = !state.isHost;
